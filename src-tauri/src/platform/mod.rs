@@ -20,6 +20,14 @@ pub struct SystemStats {
     pub app_ram_mb: f64,
 }
 
+/// O que este sistema oferece, para a interface esconder o que não funciona nele.
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct Features {
+    /// "Eco RAM" por conta.
+    pub eco_mode: bool,
+    pub reduce_animations: bool,
+}
+
 /// Leitura somente de texto: nunca altera a página nem simula cliques.
 const PAGE_TEXT_SCRIPT: &str = r#"(() => JSON.stringify({
     title: document.title || "",

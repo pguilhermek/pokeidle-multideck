@@ -336,6 +336,7 @@ async function loadSettingsForm() {
   }
   $("cfgMinimizeToTray").checked = cfg.minimize_to_tray;
   $("cfgLowMemoryDefault").checked = cfg.low_memory_default;
+  $("cfgReduceAnimations").checked = cfg.reduce_animations;
   $("cfgStartMuted").checked = cfg.start_muted;
   $("cfgPollSeconds").value = cfg.poll_seconds;
   $("cfgAlertConflict").checked = cfg.alert_conflict;
@@ -353,6 +354,7 @@ async function saveSettingsForm() {
   const cfg = {
     minimize_to_tray: $("cfgMinimizeToTray").checked,
     low_memory_default: $("cfgLowMemoryDefault").checked,
+    reduce_animations: $("cfgReduceAnimations").checked,
     start_muted: $("cfgStartMuted").checked,
     poll_seconds: Math.max(5, Math.min(60, parseInt($("cfgPollSeconds").value, 10) || 10)),
     alert_conflict: $("cfgAlertConflict").checked,
@@ -555,7 +557,9 @@ function wireEvents() {
 async function init() {
   wireEvents();
   await loadSettingsForm();
-  if (!(await invoke("has_eco_mode"))) {
+  const features = await invoke("platform_features");
+  if (!features.reduce_animations) $("rowReduceAnimations").style.display = "none";
+  if (!features.eco_mode) {
     $("btnEcoSlot").style.display = "none";
     $("rowLowMemory").style.display = "none";
   }

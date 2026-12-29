@@ -1,6 +1,7 @@
-use super::{SystemStats, PAGE_TEXT_SCRIPT};
+use super::{Features, SystemStats, PAGE_TEXT_SCRIPT};
 use gtk::glib::object::ObjectType;
 use gtk::glib::{markup_escape_text, Variant};
+use gtk::prelude::GtkSettingsExt;
 use gtk::{gio, glib};
 use pokeidle_core::process::{kb_field, linux_data_root, ppid_from_stat, tree_of};
 use std::collections::HashMap;
@@ -11,7 +12,10 @@ use tauri::Webview;
 use webkit2gtk::WebViewExt;
 
 /// O WebKitGTK não tem um modo de baixa memória que ligue e desligue por tela.
-pub const HAS_ECO: bool = false;
+pub const FEATURES: Features = Features {
+    eco_mode: false,
+    reduce_animations: true,
+};
 
 /// Precisa rodar antes de qualquer janela: os processos do motor web herdam a variável.
 pub fn init() {
@@ -45,6 +49,15 @@ fn alpha_decoders_off() -> String {
 pub fn data_root() -> PathBuf {
     let xdg = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from);
     linux_data_root(xdg, std::env::home_dir()).unwrap_or_else(|| std::env::temp_dir().join("pokeidle-multideck"))
+}
+
+/// Liga o `prefers-reduced-motion` das páginas, que o CSS do pokeidle.io respeita.
+/// As animações decorativas do jogo derrubam o WebKitGTK para a metade dos quadros por
+/// segundo do Chrome. Vale na hora e para o app todo. Só pode rodar na thread da janela.
+pub fn set_reduce_animations(reduce: bool) {
+    if let Some(settings) = gtk::Settings::default() {
+        settings.set_gtk_enable_animations(!reduce);
+    }
 }
 
 /// O WebKit deixa os timers de páginas escondidas mais lentos, e a conta renderia menos

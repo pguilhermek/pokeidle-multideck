@@ -7,6 +7,7 @@ Gerenciador multi-contas leve para **pokeidle.io** para **Windows e Linux**, con
 - **Inicialização sob demanda:** slots desligados consomem **0 MB de RAM**.
 - **Layouts flexíveis:** `1×1`, `1×2`, `2×1`, `2×2` e `1+3` (1 conta principal + 3 laterais estilo streamer).
 - **Controles individuais por conta:** Iniciar/Desligar, Reload, Mudo nativo, Zoom (`50%`–`150%`), **Eco RAM** (só no Windows), Apelido e Home.
+- **Reduzir animações** (só no Linux, ligado por padrão): pede ao jogo para dispensar animações decorativas, o que deixa a tela bem mais fluida no WebKitGTK.
 - **Segundo plano & System Tray:** fechar no `X` minimiza para a bandeja mantendo os timers das contas em velocidade normal.
 - **Painel Unificado (somente leitura):** lê `XP/h`, `Lucro/h`, `Abates/h`, nível, hunt e suprimentos (Pokébolas/Poções/Revives) diretamente do HUD visível.
 - **Watchdog & Alertas (notificação do sistema + Discord Webhook):**

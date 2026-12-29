@@ -2,10 +2,15 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+// `default`: um config.json de versão anterior, sem as opções novas, continua valendo.
+// Sem isso ele seria descartado, e os apelidos e o webhook se perderiam.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct AppConfig {
     pub minimize_to_tray: bool,
     pub low_memory_default: bool,
+    /// Pede às páginas para reduzir animações decorativas. Só tem efeito no Linux.
+    pub reduce_animations: bool,
     pub start_muted: bool,
     pub poll_seconds: u64,
     pub alert_conflict: bool,
@@ -25,6 +30,7 @@ impl Default for AppConfig {
         Self {
             minimize_to_tray: true,
             low_memory_default: true,
+            reduce_animations: true,
             start_muted: false,
             poll_seconds: 10,
             alert_conflict: true,

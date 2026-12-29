@@ -1,4 +1,4 @@
-use super::{SystemStats, PAGE_TEXT_SCRIPT};
+use super::{Features, SystemStats, PAGE_TEXT_SCRIPT};
 use pokeidle_core::process::tree_of;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -18,7 +18,10 @@ use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTAT
 use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
 
 /// O "Eco RAM" liga o modo de baixa memória do WebView2.
-pub const HAS_ECO: bool = true;
+pub const FEATURES: Features = Features {
+    eco_mode: true,
+    reduce_animations: false,
+};
 
 /// Precisa rodar antes de qualquer janela. Mantém os timers das contas escondidas em
 /// velocidade normal e limita a memória do V8 para PCs com 8 GB.
@@ -38,6 +41,9 @@ pub fn data_root() -> PathBuf {
         .unwrap_or_else(|_| std::env::temp_dir())
         .join("PokeIdleMulti")
 }
+
+/// O WebView2 segue a opção "Efeitos de animação" do próprio Windows.
+pub fn set_reduce_animations(_reduce: bool) {}
 
 /// No Windows isso já é resolvido para todas as telas em `init`.
 pub fn keep_running_when_hidden(_wv: &Webview) {}

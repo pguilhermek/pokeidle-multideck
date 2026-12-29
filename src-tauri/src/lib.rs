@@ -272,13 +272,15 @@ fn get_config(state: State<'_, Arc<SharedState>>) -> AppConfig {
 
 /// Diz à interface quais controles funcionam neste sistema.
 #[tauri::command]
-fn has_eco_mode() -> bool {
-    platform::HAS_ECO
+fn platform_features() -> platform::Features {
+    platform::FEATURES
 }
 
 #[tauri::command]
-fn save_config(state: State<'_, Arc<SharedState>>, config: AppConfig) -> Result<(), String> {
+fn save_config(app: AppHandle, state: State<'_, Arc<SharedState>>, config: AppConfig) -> Result<(), String> {
     persist_config(&config)?;
+    let reduce = config.reduce_animations;
+    let _ = app.run_on_main_thread(move || platform::set_reduce_animations(reduce));
     *state.config.lock().unwrap() = config;
     Ok(())
 }
@@ -484,7 +486,7 @@ pub fn run() {
         .manage(shared)
         .invoke_handler(tauri::generate_handler![
             get_config,
-            has_eco_mode,
+            platform_features,
             save_config,
             update_layout,
             start_slot,
@@ -502,6 +504,8 @@ pub fn run() {
             poll_now,
         ])
         .setup(move |app| {
+            platform::set_reduce_animations(shared_setup.config.lock().unwrap().reduce_animations);
+
             let main_win = WindowBuilder::new(app, "main")
                 .title("PokeIdle MultiDeck")
                 .inner_size(1280.0, 760.0)
