@@ -1,4 +1,4 @@
-# PokeIdle Multi
+# PokeIdle MultiDeck
 
 Gerenciador multi-contas leve para **pokeidle.io** construído em **Tauri v2 (Rust + Edge WebView2 nativo)**, otimizado para PCs com **8 GB de RAM (~6–7 GB utilizáveis)**.
 
@@ -16,9 +16,9 @@ Gerenciador multi-contas leve para **pokeidle.io** construído em **Tauri v2 (Ru
 - **Modo Privacidade / Streamer:** oculta apelidos/nomes nas barras do app.
 
 ## Como abrir
-Clique duas vezes em `Abrir-PokeIdle-Multi.bat` ou execute:
+Clique duas vezes em `Abrir-PokeIdle-MultiDeck.bat` ou execute:
 ```powershell
-.\src-tauri\target\debug\pokeidle-multi.exe
+.\src-tauri\target\debug\pokeidle-multideck.exe
 ```
 
 ## Como gerar versão Release (executável compacto ~4-5 MB)
@@ -26,7 +26,7 @@ Clique duas vezes em `Abrir-PokeIdle-Multi.bat` ou execute:
 cd src-tauri
 cargo build --release -j 2
 ```
-O executável final será gerado em `src-tauri\target\release\pokeidle-multi.exe`.
+O executável final será gerado em `src-tauri\target\release\pokeidle-multideck.exe`.
 
 ## Testes
 ```powershell

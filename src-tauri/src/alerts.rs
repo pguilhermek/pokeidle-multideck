@@ -25,13 +25,13 @@ pub async fn send_discord_webhook(url: &str, title: &str, description: &str, col
         return Ok(());
     }
     let payload = serde_json::json!({
-        "username": "PokeIdle Multi",
+        "username": "PokeIdle MultiDeck",
         "embeds": [{
             "title": title,
             "description": description,
             "color": color,
             "footer": {
-                "text": format!("PokeIdle Multi · {}", Local::now().format("%d/%m %H:%M:%S"))
+                "text": format!("PokeIdle MultiDeck · {}", Local::now().format("%d/%m %H:%M:%S"))
             }
         }]
     });
@@ -65,7 +65,7 @@ pub fn show_windows_toast(title: &str, body: &str) {
          $nodes.Item(0).AppendChild($xml.CreateTextNode('{safe_title}')) > $null; \
          $nodes.Item(1).AppendChild($xml.CreateTextNode('{safe_body}')) > $null; \
          $toast = [Windows.UI.Notifications.ToastNotification]::new($xml); \
-         [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('PokeIdle Multi').Show($toast)"
+         [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('PokeIdle MultiDeck').Show($toast)"
     );
 
     std::thread::spawn(move || {

@@ -68,6 +68,7 @@ pub fn app_data_root() -> PathBuf {
     let base = std::env::var("APPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(|_| std::env::temp_dir());
+    // Nome antigo mantido de propósito: trocar perderia os logins e a configuração já salvos.
     let dir = base.join("PokeIdleMulti");
     let _ = fs::create_dir_all(&dir);
     dir

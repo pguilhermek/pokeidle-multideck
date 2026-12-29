@@ -1,15 +1,15 @@
 [package]
-name = "pokeidle-multi"
+name = "pokeidle-multideck"
 version = "0.1.0"
 description = "Gerenciador Multi-Contas leve para PokeIdle.io (WebView2)"
-authors = ["PokeIdle Multi"]
+authors = ["PokeIdle MultiDeck"]
 edition = "2021"
 
 [workspace]
 members = ["core"]
 
 [lib]
-name = "pokeidle_multi_lib"
+name = "pokeidle_multideck_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

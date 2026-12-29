@@ -2306,7 +2306,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "pokeidle-multi"
+name = "pokeidle-multideck"
 version = "0.1.0"
 dependencies = [
  "chrono",

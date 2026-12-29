@@ -507,7 +507,7 @@ async fn close_lives(app: AppHandle, state: State<'_, Arc<SharedState>>) -> Resu
 async fn test_webhook(url: String) -> Result<(), String> {
     send_discord_webhook(
         &url,
-        "✅ PokeIdle Multi conectado!",
+        "✅ PokeIdle MultiDeck conectado!",
         "Os alertas de produção parada, queda de conexão, conta aberta em outro lugar e suprimentos baixos estão configurados corretamente.",
         0x9333EA,
     )
@@ -570,7 +570,7 @@ pub fn run() {
         ])
         .setup(move |app| {
             let main_win = WindowBuilder::new(app, "main")
-                .title("PokeIdle Multi")
+                .title("PokeIdle MultiDeck")
                 .inner_size(1280.0, 760.0)
                 .min_inner_size(900.0, 560.0)
                 .center()
@@ -605,7 +605,7 @@ pub fn run() {
             });
 
             // Build native System Tray
-            let show_item = MenuItem::with_id(app, "show", "Abrir PokeIdle Multi", true, None::<&str>)?;
+            let show_item = MenuItem::with_id(app, "show", "Abrir PokeIdle MultiDeck", true, None::<&str>)?;
             let mute_item = MenuItem::with_id(app, "mute_all", "Mutar todas as contas", true, None::<&str>)?;
             let unmute_item = MenuItem::with_id(app, "unmute_all", "Desmutar todas as contas", true, None::<&str>)?;
             let quit_item = MenuItem::with_id(app, "quit", "Sair completamente", true, None::<&str>)?;
@@ -614,7 +614,7 @@ pub fn run() {
             let state_tray = shared_setup.clone();
             let mut tray_builder = TrayIconBuilder::new()
                 .menu(&tray_menu)
-                .tooltip("PokeIdle Multi — Contas rodando em segundo plano")
+                .tooltip("PokeIdle MultiDeck — Contas rodando em segundo plano")
                 .on_menu_event(move |app, event| match event.id.as_ref() {
                     "show" => {
                         if let Some(w) = app.get_window("main") {
@@ -672,5 +672,5 @@ pub fn run() {
             Ok(())
         })
         .run(tauri::generate_context!())
-        .expect("Erro ao iniciar PokeIdle Multi");
+        .expect("Erro ao iniciar PokeIdle MultiDeck");
 }

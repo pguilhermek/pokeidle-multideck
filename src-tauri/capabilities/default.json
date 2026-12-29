@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Default capability for the main PokeIdle Multi shell",
+  "description": "Default capability for the main PokeIdle MultiDeck shell",
   "windows": ["main"],
   "webviews": ["shell"],
   "permissions": [
