@@ -1,0 +1,44 @@
+<!doctype html><meta charset="utf-8"><title>PokeIdle</title>
+<canvas id="c" width="400" height="200"></canvas>
+<pre id="hud">treinador_teste
+Nv 407
+Larvitar · nível 290
+XP TREINADOR
+9.243.588
+69.873.525/h
+LUCRO LÍQUIDO
+69.253
+523.493/h
+ABATES
+67
+506/h
+CAPTURAS
+0
+0,0/h
+48
+Pokebolas
+22
+Poções
+44
+Revives</pre>
+<script>
+  // Conta quadros desenhados e batidas de timer, e manda para o run.py a cada meio segundo.
+  const conta = new URLSearchParams(location.search).get("conta");
+  const x = c.getContext("2d");
+  let quadros = 0, batidas = 0;
+  (function desenha() {
+    quadros++;
+    x.fillStyle = `hsl(${quadros % 360} 80% 50%)`;
+    x.fillRect(quadros % 380, quadros % 180, 20, 20);
+    requestAnimationFrame(desenha);
+  })();
+  setInterval(() => batidas++, 100);
+  setInterval(async () => {
+    const reduz = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const r = await fetch(`/sinal?conta=${conta}&quadros=${quadros}&batidas=${batidas}&estado=${document.visibilityState}&reduz=${reduz}`);
+    if ((await r.text()) === "conflito" && !hud.dataset.conflito) {
+      hud.dataset.conflito = 1;
+      hud.textContent += "\nCONTA ABERTA EM OUTRO LUGAR";
+    }
+  }, 500);
+</script>

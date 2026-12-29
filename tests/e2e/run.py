@@ -1,0 +1,182 @@
+#!/usr/bin/env python3
+"""Teste de regressão com o app de verdade, no Windows e no Linux.
+
+Compila uma cópia de teste (identificador, dados e interface separados), abre quatro contas numa
+página local que imita o HUD e confere o que cada conta desenhou em cada fase.
+
+    python3 tests/e2e/run.py            compila e testa
+    python3 tests/e2e/run.py --rapido   usa a última cópia compilada
+"""
+import http.server
+import json
+import os
+import shutil
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+AQUI = Path(__file__).resolve().parent
+RAIZ = AQUI.parent.parent
+TAURI = RAIZ / "src-tauri"
+SAIDA = TAURI / "target" / "e2e"
+WINDOWS = os.name == "nt"
+APP = SAIDA / ("app-teste.exe" if WINDOWS else "app-teste")
+LIMITE_S = 150
+WEBHOOK = "http://127.0.0.1:9/webhook-antigo"
+
+sinais, conflito = [], threading.Event()
+
+
+class Pagina(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+    def do_GET(self):
+        url = urlparse(self.path)
+        corpo = (AQUI / "pagina.html").read_bytes()
+        if url.path == "/sinal":
+            q = {k: v[0] for k, v in parse_qs(url.query).items()}
+            sinais.append((time.time() * 1000, q["conta"], int(q["quadros"]), int(q["batidas"]), q["estado"], q["reduz"]))
+            corpo = b"conflito" if conflito.is_set() and q["conta"] == "2" else b"ok"
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(corpo)))
+            self.end_headers()
+            self.wfile.write(corpo)
+        except OSError:
+            pass
+
+
+def compila():
+    ui = SAIDA / "ui"
+    shutil.rmtree(ui, ignore_errors=True)
+    shutil.copytree(RAIZ / "ui", ui)
+    shutil.copy(AQUI / "roteiro.js", ui)
+    html = (ui / "index.html").read_text("utf-8")
+    alvo = '<script src="app.js"></script>'
+    assert html.count(alvo) == 1, "index.html mudou: atualize onde o roteiro entra"
+    (ui / "index.html").write_text(html.replace(alvo, alvo + '<script src="roteiro.js"></script>'), "utf-8")
+    config = {
+        "identifier": "io.pokeidle.multideck.e2e",
+        "build": {"frontendDist": str(ui)},
+        "app": {"security": {"capabilities": ["default", {
+            "identifier": "e2e", "windows": ["main"], "webviews": ["shell"],
+            "permissions": ["core:window:allow-close", "core:window:allow-minimize", "core:window:allow-unminimize"],
+        }]}},
+    }
+    env = {**os.environ, "TAURI_CONFIG": json.dumps(config)}
+    subprocess.run(["cargo", "build"], cwd=TAURI, env=env, check=True)
+    shutil.copy(TAURI / "target" / "debug" / ("pokeidle-multideck.exe" if WINDOWS else "pokeidle-multideck"), APP)
+    # Sem isto, o próximo `cargo build` normal reaproveitaria a cópia de teste.
+    os.utime(TAURI / "tauri.conf.json")
+
+
+def roda():
+    servidor = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Pagina)
+    threading.Thread(target=servidor.serve_forever, daemon=True).start()
+    dados = SAIDA / f"dados-{os.getpid()}"
+    pasta = dados / ("PokeIdleMulti" if WINDOWS else "pokeidle-multideck")
+    pasta.mkdir(parents=True)
+    arquivo = pasta / "config.json"
+    # De propósito, um arquivo de versão antiga: sem as opções novas.
+    arquivo.write_text(json.dumps({
+        "minimize_to_tray": True, "poll_seconds": 5, "start_muted": True, "desktop_notifications": False,
+        "discord_webhook_url": WEBHOOK, "nicknames": ["Principal", "", str(servidor.server_port), ""],
+    }), "utf-8")
+    env = {**os.environ, ("APPDATA" if WINDOWS else "XDG_DATA_HOME"): str(dados)}
+    app = subprocess.Popen([str(APP)], env=env)
+    diario, reaberto, segunda, comeco = {}, False, None, time.time()
+    try:
+        while time.time() - comeco < LIMITE_S and app.poll() is None and not diario.get("fim"):
+            time.sleep(0.3)
+            try:
+                diario = json.loads(json.loads(arquivo.read_text("utf-8"))["nicknames"][3] or "{}")
+            except (OSError, ValueError):
+                continue  # o app estava gravando
+            if "quatro_na_tela" in diario.get("fases", {}):
+                conflito.set()
+            if "na_bandeja" in diario.get("fases", {}) and not reaberto:
+                reaberto = True
+                segunda = subprocess.Popen([str(APP)], env=env)
+        diario["app_vivo"] = app.poll() is None
+        diario["segunda_copia_fechou"] = segunda is not None and segunda.wait(10) == 0
+    except subprocess.TimeoutExpired:
+        diario["segunda_copia_fechou"] = False
+    finally:
+        for p in (segunda, app):
+            if p and p.poll() is None:
+                p.kill()
+                p.wait()
+        shutil.rmtree(dados, ignore_errors=True)
+    return diario
+
+
+def confere(d):
+    falhas = []
+
+    def ok(nome, passou, detalhe=""):
+        print(f"  {'ok   ' if passou else 'FALHA'} {nome}{'  ' + str(detalhe) if detalhe != '' else ''}")
+        if not passou:
+            falhas.append(nome)
+
+    def ritmo(fase, conta):
+        inicio, fim = d["fases"][fase]
+        z = [s for s in sinais if s[1] == str(conta) and inicio <= s[0] <= fim]
+        if len(z) < 2:
+            return None
+        t = (z[-1][0] - z[0][0]) / 1000
+        return (z[-1][2] - z[0][2]) / t, (z[-1][3] - z[0][3]) / t
+
+    ok("roteiro chegou ao fim sem erro", bool(d.get("fim")) and not d.get("erros"), d.get("erros") or "")
+    ok("app continuou aberto", d.get("app_vivo") is True)
+    ok("configuração de versão antiga foi mantida", d.get("webhook") == WEBHOOK and d.get("apelido1") == "Principal")
+    ok("abrir de novo não cria segunda cópia", d.get("segunda_copia_fechou") is True)
+
+    wayland = not WINDOWS and os.environ.get("GDK_BACKEND") != "x11" and bool(os.environ.get("WAYLAND_DISPLAY"))
+    na_tela = {
+        "so_conta_1": [1], "so_conta_3": [3], "quatro_na_tela": [1, 2, 3, 4], "configuracoes_abertas": [],
+        "na_bandeja": [], "voltou_da_bandeja": [1], "minimizada": [], "restaurada": [1], "conta_2_desligada": [1],
+    }
+    for fase, visiveis in na_tela.items():
+        if fase not in d.get("fases", {}):
+            ok(fase, False, "não aconteceu")
+            continue
+        if fase == "minimizada" and wayland:
+            print("  pulou minimizada  (o Wayland não informa isso ao app)")
+            continue
+        r = {c: ritmo(fase, c) for c in (1, 2, 3, 4)}
+        ligadas = [1, 3, 4] if fase == "conta_2_desligada" else [1, 2, 3, 4]
+        desenha = all(r[c] and r[c][0] > 1 for c in visiveis)
+        parada = all(r[c] and r[c][0] < 0.5 for c in ligadas if c not in visiveis)
+        # 10 batidas por segundo é o normal; a economia do navegador derrubaria para 1 ou menos.
+        ativa = all(r[c] and r[c][1] > 6 for c in ligadas)
+        resumo = " ".join(f"c{c}={'--' if not r[c] else f'{r[c][0]:.0f}q/{r[c][1]:.0f}t'}" for c in r)
+        ok(f"{fase}: só a conta na tela desenha", desenha and parada, resumo)
+        ok(f"{fase}: contas ligadas seguem ativas", ativa)
+    if "conta_2_desligada" in d.get("fases", {}):
+        ok("conta desligada parou de vez", ritmo("conta_2_desligada", 2) is None)
+
+    c1 = (d.get("contas") or [{}])[0]
+    lido = {k: c1.get(k) for k in ("treinador", "nivel", "xp", "bolas", "pocoes", "revives")}
+    esperado = {"treinador": "treinador_teste", "nivel": "407", "xp": 69873525, "bolas": 48, "pocoes": 22, "revives": 44}
+    ok("leitura do HUD", lido == esperado, "" if lido == esperado else lido)
+    alertas = d.get("alertas") or []
+    ok("alerta de conta aberta em outro lugar", any(a["conta"] == 2 and a["nivel"] == "err" for a in alertas))
+    ok("nenhum alerta falso nas outras contas", all(a["conta"] == 2 for a in alertas), "" if all(a["conta"] == 2 for a in alertas) else alertas)
+    ok("páginas recebem 'reduzir movimento'", bool(sinais) and sinais[-1][5] == "true")
+    s = d.get("sistema") or {}
+    ok("medidor de RAM soma as contas", s.get("ramTotalGb", 0) > 0 and s.get("appRamMb", 0) > 150, f"{s.get('appRamMb', 0):.0f} MB com 3 contas")
+    return falhas
+
+
+if __name__ == "__main__":
+    if "--rapido" not in sys.argv:
+        compila()
+    resultado = roda()
+    problemas = confere(resultado)
+    print(f"\n{'REPROVADO: ' + ', '.join(problemas) if problemas else 'APROVADO'}")
+    sys.exit(1 if problemas else 0)

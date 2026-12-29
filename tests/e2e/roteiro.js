@@ -1,0 +1,74 @@
+// Entra só na cópia de teste do app, depois do app.js. Usa a interface de verdade e anota em
+// que momento cada fase aconteceu; quem confere os resultados é o run.py.
+(async () => {
+  const espera = (ms) => new Promise((r) => setTimeout(r, ms));
+  const janela = window.__TAURI__.window.getCurrentWindow();
+  const diario = { fases: {}, erros: [], porta: null };
+
+  const grava = async () => {
+    const cfg = await invoke("get_config");
+    diario.contas = state.slots.map((s) => ({ status: s.status, treinador: s.trainer, nivel: s.level, xp: s.xpPerHour, bolas: s.pokeballs, pocoes: s.potions, revives: s.revives }));
+    diario.alertas = state.events.map((e) => ({ conta: e.slot_id, nivel: e.level, texto: e.message }));
+    diario.sistema = state.system;
+    cfg.nicknames[3] = JSON.stringify(diario);
+    await invoke("save_config", { config: cfg });
+  };
+  // A folga antes de medir deixa a mudança assentar; o intervalo medido é o que o run.py confere.
+  const fase = async (nome, folga = 1500, dura = 3000) => {
+    await espera(folga);
+    const inicio = Date.now();
+    await espera(dura);
+    diario.fases[nome] = [inicio, Date.now()];
+    await grava();
+  };
+  const passo = async (nome, promessa, limite = 20000) => {
+    const r = await Promise.race([promessa.then(() => "ok"), espera(limite).then(() => "travou")]);
+    if (r !== "ok") throw new Error(`${nome}: ${r} (${limite} ms)`);
+  };
+  const mostra = async (layout, conta) => {
+    state.layout = layout;
+    state.focusedSlot = conta;
+    renderAll();
+    await syncLayoutToBackend();
+  };
+
+  try {
+    while (!state.config) await espera(100);
+    await espera(500);
+    diario.porta = state.config.nicknames[2];
+    diario.webhook = state.config.discord_webhook_url;
+    diario.apelido1 = state.config.nicknames[0];
+    for (const id of [1, 2, 3, 4]) {
+      await passo(`iniciar conta ${id}`, startSlot(id));
+      if (!state.slots[id - 1].running) throw new Error(`conta ${id} não iniciou`);
+      await invoke("navigate_slot", { slotId: id, url: `http://127.0.0.1:${diario.porta}/?conta=${id}` });
+    }
+    await mostra("1x1", 1);
+    await fase("so_conta_1", 4000);
+    await mostra("1x1", 3);
+    await fase("so_conta_3");
+    await mostra("2x2", 1);
+    await fase("quatro_na_tela");
+    state.settingsOpen = true;
+    await mostra("1x1", 1);
+    await fase("configuracoes_abertas");
+    state.settingsOpen = false;
+    await mostra("1x1", 1);
+    await janela.close();
+    await fase("na_bandeja");
+    // O run.py abre o app de novo, e isso tem que trazer esta mesma janela de volta.
+    await passo("voltar da bandeja", (async () => { while (!(await janela.isVisible())) await espera(200); })());
+    await fase("voltou_da_bandeja");
+    await janela.minimize();
+    await fase("minimizada", 6000);
+    await janela.unminimize();
+    await fase("restaurada", 3000);
+    await stopSlot(2);
+    await invoke("poll_now");
+    await fase("conta_2_desligada", 4000);
+  } catch (e) {
+    diario.erros.push(String(e));
+  }
+  diario.fim = true;
+  await grava();
+})();

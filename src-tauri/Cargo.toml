@@ -18,6 +18,7 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 pokeidle-core = { path = "core" }
 tauri = { version = "2", features = ["unstable", "tray-icon", "image-png"] }
+tauri-plugin-single-instance = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "native-tls"] }

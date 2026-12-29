@@ -7,7 +7,7 @@ Gerenciador multi-contas leve para **pokeidle.io** para **Windows e Linux**, con
 - **Inicialização sob demanda:** slots desligados consomem **0 MB de RAM**.
 - **Layouts flexíveis:** `1×1`, `1×2`, `2×1`, `2×2` e `1+3` (1 conta principal + 3 laterais estilo streamer).
 - **Controles individuais por conta:** Iniciar/Desligar, Reload, Mudo nativo, Zoom (`50%`–`150%`), **Eco RAM** (só no Windows), Apelido e Home.
-- **Reduzir animações** (só no Linux, ligado por padrão): pede ao jogo para dispensar animações decorativas, o que deixa a tela bem mais fluida no WebKitGTK.
+- **Reduzir animações** (ligado por padrão): pede ao jogo para dispensar animações decorativas. No Linux, deixa a tela bem mais fluida.
 - **Stand-by automático:** só a conta na tela é desenhada. As outras, e todas quando o app vai para a bandeja, continuam conectadas gastando o mínimo de processamento. No KDE com Wayland, minimizar não ativa o stand-by; use o `X`.
 - **Segundo plano & System Tray:** fechar no `X` minimiza para a bandeja mantendo os timers das contas em velocidade normal.
 - **Painel Unificado (somente leitura):** lê `XP/h`, `Lucro/h`, `Abates/h`, nível, hunt e suprimentos (Pokébolas/Poções/Revives) diretamente do HUD visível.
@@ -17,32 +17,37 @@ Gerenciador multi-contas leve para **pokeidle.io** para **Windows e Linux**, con
   - Alerta de **Produção Parada** (X minutos sem ganho de XP) e **Suprimentos Baixos**.
 - **Modo Privacidade / Streamer:** oculta apelidos/nomes nas barras do app.
 
-## Como abrir no Windows
-Clique duas vezes em `Abrir-PokeIdle-MultiDeck.bat` ou execute:
-```powershell
-.\src-tauri\target\debug\pokeidle-multideck.exe
-```
+## Instalar
+Baixe o arquivo do seu sistema na página de *Releases* do GitHub:
+- **Windows:** `-setup.exe`. Os logins e as configurações de versões anteriores são mantidos.
+- **Debian e Ubuntu:** `.deb`, com `sudo apt install ./arquivo.deb`.
+- **Fedora:** `.rpm`, com `sudo dnf install ./arquivo.rpm`.
 
-## Como rodar no Linux (em desenvolvimento)
-Testado no Debian 13 com KDE. Precisa do WebKitGTK 2.42 ou mais novo. Ainda não há pacotes prontos (`.deb`/`.rpm`).
+## Rodar a partir do código no Linux
+Precisa do WebKitGTK 2.42 ou mais novo.
 ```bash
 sudo apt install rustup pkg-config build-essential libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev
 rustup default stable
 cd src-tauri
 cargo run
 ```
-No GNOME sem extensão de bandeja, desligue "Minimizar para a bandeja" nas configurações: sem o ícone, não há como reabrir a janela.
+No GNOME sem extensão de bandeja, abra o app de novo pelo menu para trazer a janela de volta.
 
-## Como gerar versão Release no Windows (executável compacto ~4-5 MB)
+## Rodar a partir do código no Windows
 ```powershell
 cd src-tauri
-cargo build --release -j 2
+cargo run
 ```
-O executável final será gerado em `src-tauri\target\release\pokeidle-multideck.exe`.
+Depois de compilado, `Abrir-PokeIdle-MultiDeck.bat` abre essa mesma cópia.
 
 ## Testes
 ```bash
-cd src-tauri
-cargo test -p pokeidle-core
+cd src-tauri && cargo test -p pokeidle-core   # regras: HUD, watchdog e medidor de RAM
+python3 tests/e2e/run.py                      # o app de verdade, com 4 contas (rode na raiz do projeto)
 ```
-Rode antes de cada commit. Os testes cobrem a leitura do HUD, o watchdog, as contas do medidor de RAM e o padrão de código que congelava o botão **Iniciar**. Eles não abrem o app: depois de atualizar, clique em **Iniciar** e em **Lives** para conferir.
+O segundo abre uma cópia de teste do app, com dados separados dos seus, e confere o início das contas, o stand-by, a bandeja, a leitura do HUD, os alertas e as configurações. O GitHub roda os dois no Windows e no Linux a cada envio.
+
+## Publicar uma versão
+1. Ajuste a versão em `src-tauri/tauri.conf.json` e `src-tauri/Cargo.toml` e descreva as mudanças em `CHANGELOG.md`.
+2. Envie para a `main` e espere os testes passarem.
+3. Crie a tag: `git tag v0.1.0 && git push origin v0.1.0`. O GitHub gera, instala, testa e publica os pacotes.

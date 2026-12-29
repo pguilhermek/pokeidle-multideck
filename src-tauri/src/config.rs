@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 pub struct AppConfig {
     pub minimize_to_tray: bool,
     pub low_memory_default: bool,
-    /// Pede às páginas para reduzir animações decorativas. Só tem efeito no Linux.
+    /// Pede às páginas para reduzir animações decorativas.
     pub reduce_animations: bool,
     pub start_muted: bool,
     pub poll_seconds: u64,

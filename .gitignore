@@ -12,3 +12,5 @@ prints de automações ingame/
 
 *.log
 Thumbs.db
+
+__pycache__/

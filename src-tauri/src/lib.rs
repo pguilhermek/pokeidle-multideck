@@ -518,10 +518,11 @@ fn poll_now(app: AppHandle, state: State<'_, Arc<SharedState>>) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    platform::init();
+    let config = load_config();
+    platform::init(&config);
 
     let shared = Arc::new(SharedState {
-        config: Mutex::new(load_config()),
+        config: Mutex::new(config),
         layout: Mutex::new(LayoutRequest::default()),
         active_slots: Mutex::new([false; 4]),
         watchdog: Mutex::new([
@@ -541,6 +542,9 @@ pub fn run() {
     let shared_setup = shared.clone();
 
     tauri::Builder::default()
+        // Precisa ser o primeiro plugin. Duas cópias abertas mexeriam nos mesmos logins; em vez
+        // disso, abrir de novo traz a janela de volta, inclusive onde não há ícone de bandeja.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main_window(app)))
         .manage(shared)
         .invoke_handler(tauri::generate_handler![
             get_config,

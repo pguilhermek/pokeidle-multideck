@@ -558,7 +558,7 @@ async function init() {
   wireEvents();
   await loadSettingsForm();
   const features = await invoke("platform_features");
-  if (!features.reduce_animations) $("rowReduceAnimations").style.display = "none";
+  if (features.reduce_animations_on_restart) $("reduceAnimationsNote").textContent = " — vale ao reabrir o app";
   if (!features.eco_mode) {
     $("btnEcoSlot").style.display = "none";
     $("rowLowMemory").style.display = "none";

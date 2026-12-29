@@ -1,0 +1,139 @@
+name: Testes e pacotes
+
+# Todo envio roda os testes no Windows e no Linux. A `main` e as versões (v*) também geram e
+# instalam os pacotes. Uma versão só é publicada se tudo passar.
+on:
+  push:
+    branches: [main, suporte-linux]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHONUTF8: "1"
+  PYTHONUNBUFFERED: "1"
+  # Ubuntu 22.04 de propósito: um programa compilado nele abre também nas distros mais novas.
+  PACOTES_LINUX: libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev gstreamer1.0-plugins-good xvfb openbox dbus-x11 rpm
+
+jobs:
+  testes:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -yq $PACOTES_LINUX
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: Regras (HUD, watchdog, medidor)
+        working-directory: src-tauri
+        run: cargo test --locked -p pokeidle-core
+      - name: App de verdade com 4 contas (Windows)
+        if: runner.os == 'Windows'
+        run: python tests/e2e/run.py
+      - name: App de verdade com 4 contas (Linux)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a -s "-screen 0 1400x900x24" dbus-run-session -- bash -c 'openbox & sleep 1; python3 tests/e2e/run.py'
+
+  pacotes:
+    needs: testes
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -yq $PACOTES_LINUX
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: Gerar instaladores
+        run: npx --yes @tauri-apps/cli@2 build
+
+      - name: Instalar, abrir e desinstalar (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $instalador = Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe
+          Start-Process $instalador.FullName -ArgumentList '/S' -Wait
+          $pasta = "$env:LOCALAPPDATA\PokeIdle MultiDeck"
+          $app = Start-Process "$pasta\pokeidle-multideck.exe" -PassThru
+          Start-Sleep 12
+          $app.Refresh()
+          if ($app.HasExited) { throw "o app fechou sozinho, código $($app.ExitCode)" }
+          if ($app.MainWindowTitle -ne 'PokeIdle MultiDeck') { throw "janela não apareceu: '$($app.MainWindowTitle)'" }
+          $web = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id) AND Name='msedgewebview2.exe'")
+          if ($web.Count -eq 0) { throw 'o WebView2 não abriu' }
+          "app aberto, {0:N1} MB no processo principal, instalador com {1:N1} MB" -f ($app.WorkingSet64/1MB), ($instalador.Length/1MB)
+          Stop-Process $app -Force
+          Start-Sleep 2
+          Start-Process "$pasta\uninstall.exe" -ArgumentList '/S' -Wait
+          Start-Sleep 5
+          if (Test-Path "$pasta\pokeidle-multideck.exe") { throw 'a desinstalação deixou o programa para trás' }
+
+      - name: Instalar e abrir em cada distro (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          mkdir pacotes && cp src-tauri/target/release/bundle/deb/*.deb pacotes/app.deb && cp src-tauri/target/release/bundle/rpm/*.rpm pacotes/app.rpm
+          cat > pacotes/abre.sh <<'S'
+          export XDG_RUNTIME_DIR=/tmp/run LANG=C.UTF-8; mkdir -p -m 700 $XDG_RUNTIME_DIR
+          if ldd /usr/bin/pokeidle-multideck | grep 'not found'; then exit 1; fi
+          timeout 12 xvfb-run -a dbus-run-session -- pokeidle-multideck; codigo=$?
+          # 124: o app seguia aberto quando o tempo acabou, que é o esperado.
+          if [ $codigo -ne 124 ]; then echo "o app fechou sozinho, código $codigo"; exit 1; fi
+          test -s ~/.local/share/pokeidle-multideck/config.json
+          S
+          for img in debian:12 debian:13 ubuntu:22.04 ubuntu:24.04; do
+            echo "::group::$img"
+            docker run --rm --shm-size=512m -v "$PWD/pacotes:/p" $img bash -ec 'apt-get update -qq; DEBIAN_FRONTEND=noninteractive apt-get install -yqq /p/app.deb xvfb xauth dbus >/dev/null 2>&1; bash /p/abre.sh'
+            echo "::endgroup::"; echo "$img: ok"
+          done
+          echo "::group::fedora"
+          docker run --rm --shm-size=512m -v "$PWD/pacotes:/p" fedora:latest bash -ec 'dnf install -yq /p/app.rpm xorg-x11-server-Xvfb xauth dbus-daemon >/dev/null 2>&1; bash /p/abre.sh'
+          echo "::endgroup::"; echo "fedora: ok"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pacotes-${{ runner.os }}
+          if-no-files-found: error
+          path: |
+            src-tauri/target/release/bundle/nsis/*.exe
+            src-tauri/target/release/bundle/deb/*.deb
+            src-tauri/target/release/bundle/rpm/*.rpm
+
+  publicar:
+    needs: pacotes
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: baixados
+      - name: Publicar versão
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          versao="${GITHUB_REF_NAME#v}"
+          grep -q "\"version\": \"$versao\"" src-tauri/tauri.conf.json || { echo "a tag não bate com a versão do app"; exit 1; }
+          awk -v v="## $versao" '$0 ~ "^## " {p = index($0, v) == 1; next} p' CHANGELOG.md > notas.md
+          test -s notas.md
+          find baixados -type f -print0 | xargs -0 gh release create "$GITHUB_REF_NAME" --title "PokeIdle MultiDeck $versao" --notes-file notas.md

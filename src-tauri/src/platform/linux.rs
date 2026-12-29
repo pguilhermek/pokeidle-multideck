@@ -1,4 +1,5 @@
 use super::{Features, SystemStats, PAGE_TEXT_SCRIPT};
+use crate::config::AppConfig;
 use gtk::glib::object::ObjectType;
 use gtk::glib::{markup_escape_text, Variant};
 use gtk::prelude::{GtkSettingsExt, WidgetExt, WidgetExtManual};
@@ -17,11 +18,11 @@ use webkit2gtk::WebViewExt;
 /// O WebKitGTK não tem um modo de baixa memória que ligue e desligue por tela.
 pub const FEATURES: Features = Features {
     eco_mode: false,
-    reduce_animations: true,
+    reduce_animations_on_restart: false,
 };
 
 /// Precisa rodar antes de qualquer janela: os processos do motor web herdam a variável.
-pub fn init() {
+pub fn init(_config: &AppConfig) {
     const VAR: &str = "GST_PLUGIN_FEATURE_RANK";
     let ranks = std::env::var(VAR).into_iter().chain([alpha_decoders_off()]);
     std::env::set_var(VAR, ranks.collect::<Vec<_>>().join(","));

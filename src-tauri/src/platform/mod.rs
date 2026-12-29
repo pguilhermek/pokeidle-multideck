@@ -25,7 +25,8 @@ pub struct SystemStats {
 pub struct Features {
     /// "Eco RAM" por conta.
     pub eco_mode: bool,
-    pub reduce_animations: bool,
+    /// A mudança em "Reduzir animações" só vale depois de reabrir o app.
+    pub reduce_animations_on_restart: bool,
 }
 
 /// Leitura somente de texto: nunca altera a página nem simula cliques.
