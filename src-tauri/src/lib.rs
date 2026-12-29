@@ -30,6 +30,13 @@ struct SharedState {
     active_slots: Mutex<[bool; 4]>,
     watchdog: Mutex<[WatchdogSlot; 4]>,
     quitting: Mutex<bool>,
+    in_tray: Mutex<bool>,
+    /// A janela está aberta, mas não aparece (minimizada, no Linux).
+    not_shown: Mutex<bool>,
+    /// Preferência "Eco RAM" de cada conta, aplicada quando ela está na tela.
+    eco: Mutex<[bool; 4]>,
+    /// Último estado aplicado a cada conta: na tela ou em stand-by.
+    on_screen: Mutex<[Option<bool>; 4]>,
     /// Serializa abrir/fechar WebViews. Só pode ser travado em comandos `async`:
     /// travar na thread da janela congelaria o app.
     webview_ops: Mutex<()>,
@@ -155,10 +162,52 @@ fn poll_active_slots(app: &AppHandle, state: &Arc<SharedState>) {
     }
 }
 
+/// Só a conta na tela é desenhada e usa memória à vontade. As outras ficam em stand-by:
+/// continuam conectadas e com os timers ativos, mas sem desenhar e em baixa memória.
+fn set_slot_on_screen(app: &AppHandle, slot_id: u8, on_screen: bool) {
+    let Some(wv) = app.get_webview(&slot_label(slot_id)) else {
+        return;
+    };
+    let _ = if on_screen { wv.show() } else { wv.hide() };
+
+    let state = app.state::<Arc<SharedState>>();
+    let idx = (slot_id - 1) as usize;
+    let previous = state.on_screen.lock().unwrap()[idx].replace(on_screen);
+    if previous != Some(on_screen) {
+        let eco = state.eco.lock().unwrap()[idx];
+        platform::set_low_memory(&wv, !on_screen || eco);
+    }
+}
+
+fn show_main_window(app: &AppHandle) {
+    let Some(win) = app.get_window("main") else {
+        return;
+    };
+    let _ = win.unminimize();
+    let _ = win.show();
+    let _ = win.set_focus();
+    let state = app.state::<Arc<SharedState>>();
+    *state.in_tray.lock().unwrap() = false;
+    let layout = state.layout.lock().unwrap().clone();
+    apply_layout_internal(app, &layout);
+}
+
 fn apply_layout_internal(app: &AppHandle, req: &LayoutRequest) {
     let Some(win) = app.get_window("main") else {
         return;
     };
+    let state = app.state::<Arc<SharedState>>();
+    let hidden = *state.in_tray.lock().unwrap() || *state.not_shown.lock().unwrap();
+    if hidden || platform::is_minimized(&win) {
+        for slot_id in 1..=4u8 {
+            set_slot_on_screen(app, slot_id, false);
+        }
+        // O som da live continua; só a imagem deixa de ser desenhada.
+        if let Some(lives_wv) = app.get_webview("lives") {
+            let _ = lives_wv.hide();
+        }
+        return;
+    }
     let Ok(phys_size) = win.inner_size() else {
         return;
     };
@@ -252,14 +301,14 @@ fn apply_layout_internal(app: &AppHandle, req: &LayoutRequest) {
     for slot_id in 1..=4u8 {
         if let Some(wv) = app.get_webview(&slot_label(slot_id)) {
             if req.overlay_open {
+                // Só abriu uma janela por cima por um instante: não vale mexer na memória.
                 let _ = wv.hide();
             } else if let Some(&(x, y, w, h)) = rects.get(&slot_id) {
                 let _ = wv.set_position(LogicalPosition::new(x, y));
                 let _ = wv.set_size(LogicalSize::new(w.max(60.0), h.max(60.0)));
-                let _ = wv.show();
+                set_slot_on_screen(app, slot_id, true);
             } else {
-                // Hidden slots stay alive & farming in background!
-                let _ = wv.hide();
+                set_slot_on_screen(app, slot_id, false);
             }
         }
     }
@@ -322,9 +371,8 @@ async fn start_slot(app: AppHandle, state: State<'_, Arc<SharedState>>, slot_id:
     if cfg.start_muted {
         platform::set_mute(&wv, true);
     }
-    if cfg.low_memory_default {
-        platform::set_low_memory(&wv, true);
-    }
+    state.eco.lock().unwrap()[(slot_id - 1) as usize] = cfg.low_memory_default;
+    state.on_screen.lock().unwrap()[(slot_id - 1) as usize] = None;
 
     state.active_slots.lock().unwrap()[(slot_id - 1) as usize] = true;
     state.watchdog.lock().unwrap()[(slot_id - 1) as usize] = WatchdogSlot::default();
@@ -381,8 +429,14 @@ fn set_slot_zoom(app: AppHandle, slot_id: u8, zoom: f64) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn set_slot_eco(app: AppHandle, slot_id: u8, low_memory: bool) {
-    if let Some(wv) = app.get_webview(&slot_label(slot_id)) {
+fn set_slot_eco(app: AppHandle, state: State<'_, Arc<SharedState>>, slot_id: u8, low_memory: bool) {
+    let Some(wv) = app.get_webview(&slot_label(slot_id)) else {
+        return;
+    };
+    let idx = (slot_id - 1) as usize;
+    state.eco.lock().unwrap()[idx] = low_memory;
+    // Em stand-by a conta já está em baixa memória e continua assim.
+    if state.on_screen.lock().unwrap()[idx] != Some(false) {
         platform::set_low_memory(&wv, low_memory);
     }
 }
@@ -477,6 +531,10 @@ pub fn run() {
             WatchdogSlot::default(),
         ]),
         quitting: Mutex::new(false),
+        in_tray: Mutex::new(false),
+        not_shown: Mutex::new(false),
+        eco: Mutex::new([false; 4]),
+        on_screen: Mutex::new([None; 4]),
         webview_ops: Mutex::new(()),
     });
 
@@ -536,9 +594,20 @@ pub fn run() {
                         if let Some(w) = handle_evt.get_window("main") {
                             let _ = w.hide();
                         }
+                        *state_evt.in_tray.lock().unwrap() = true;
+                        let req = state_evt.layout.lock().unwrap().clone();
+                        apply_layout_internal(&handle_evt, &req);
                     }
                 }
                 _ => {}
+            });
+
+            let handle_shown = app.handle().clone();
+            let state_shown = shared_setup.clone();
+            platform::watch_window_shown(&main_win, move |shown| {
+                *state_shown.not_shown.lock().unwrap() = !shown;
+                let req = state_shown.layout.lock().unwrap().clone();
+                apply_layout_internal(&handle_shown, &req);
             });
 
             // Build native System Tray
@@ -554,11 +623,7 @@ pub fn run() {
                 .tooltip("PokeIdle MultiDeck — Contas rodando em segundo plano")
                 .on_menu_event(move |app, event| match event.id.as_ref() {
                     "show" => {
-                        if let Some(w) = app.get_window("main") {
-                            let _ = w.unminimize();
-                            let _ = w.show();
-                            let _ = w.set_focus();
-                        }
+                        show_main_window(app);
                     }
                     "mute_all" => {
                         let _ = app.emit_to("shell", "tray-mute-all", true);
@@ -580,11 +645,7 @@ pub fn run() {
                     } = event
                     {
                         let app = tray.app_handle();
-                        if let Some(w) = app.get_window("main") {
-                            let _ = w.unminimize();
-                            let _ = w.show();
-                            let _ = w.set_focus();
-                        }
+                        show_main_window(app);
                     }
                 });
 

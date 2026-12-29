@@ -2,7 +2,7 @@ use super::{Features, SystemStats, PAGE_TEXT_SCRIPT};
 use pokeidle_core::process::tree_of;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use tauri::Webview;
+use tauri::{Webview, Window};
 use webview2_com::ExecuteScriptCompletedHandler;
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     ICoreWebView2_19, ICoreWebView2_8, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
@@ -47,6 +47,14 @@ pub fn set_reduce_animations(_reduce: bool) {}
 
 /// No Windows isso já é resolvido para todas as telas em `init`.
 pub fn keep_running_when_hidden(_wv: &Webview) {}
+
+/// Minimizada, a janela não esconde as telas sozinha e elas continuariam desenhando.
+pub fn is_minimized(win: &Window) -> bool {
+    win.is_minimized().unwrap_or(false)
+}
+
+/// No Windows o evento de redimensionar já avisa que a janela foi minimizada.
+pub fn watch_window_shown(_win: &Window, _on_change: impl Fn(bool) + 'static) {}
 
 pub fn set_mute(wv: &Webview, muted: bool) {
     let _ = wv.with_webview(move |pw| unsafe {
