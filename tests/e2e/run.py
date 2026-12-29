@@ -174,6 +174,14 @@ def confere(d):
     ok("configuração de versão antiga foi mantida", d.get("webhook") == WEBHOOK and d.get("apelido1") == "Principal")
     ok("abrir de novo não cria segunda cópia", d.get("segunda_copia_fechou") is True)
 
+    for conta in "1234":
+        z = [s for s in sinais if s[1] == conta]
+        visivel = next((s[0] for s in z if s[4] == "visible"), None)
+        desenhou = next((s[0] for s in z if s[2] > 1), None)
+        if visivel is not None:
+            demora = "nunca desenhou" if desenhou is None else f"desenhou {max(0, desenhou - visivel) / 1000:.1f} s depois de aparecer"
+            print(f"        conta {conta}: {demora}")
+
     wayland = not WINDOWS and os.environ.get("GDK_BACKEND") != "x11" and bool(os.environ.get("WAYLAND_DISPLAY"))
     na_tela = {
         "so_conta_1": [1], "so_conta_3": [3], "quatro_na_tela": [1, 2, 3, 4], "configuracoes_abertas": [],

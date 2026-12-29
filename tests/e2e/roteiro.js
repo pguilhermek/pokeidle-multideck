@@ -49,7 +49,8 @@
       await invoke("navigate_slot", { slotId: id, url: `http://127.0.0.1:${diario.porta}/?conta=${id}` });
     }
     await mostra("1x1", 1);
-    await fase("so_conta_1", 4000);
+    // Máquinas lentas e sem placa de vídeo levam vários segundos até o primeiro desenho.
+    await fase("so_conta_1", 10000);
     await mostra("1x1", 3);
     await fase("so_conta_3");
     await mostra("2x2", 1);
