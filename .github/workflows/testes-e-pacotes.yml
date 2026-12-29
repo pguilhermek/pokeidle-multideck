@@ -37,6 +37,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          cache-on-failure: true
       - name: Regras (HUD, watchdog, medidor)
         working-directory: src-tauri
         run: cargo test --locked -p pokeidle-core
@@ -46,6 +47,13 @@ jobs:
       - name: App de verdade com 4 contas (Linux)
         if: runner.os == 'Linux'
         run: xvfb-run -a -s "-screen 0 1400x900x24" dbus-run-session -- bash -c 'openbox & sleep 1; python3 tests/e2e/run.py'
+      - name: Guardar o diagnóstico
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: diagnostico-${{ runner.os }}
+          path: src-tauri/target/e2e/diagnostico
+          if-no-files-found: ignore
 
   pacotes:
     needs: testes
@@ -63,6 +71,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          cache-on-failure: true
       - name: Gerar instaladores
         run: npx --yes @tauri-apps/cli@2 build
 

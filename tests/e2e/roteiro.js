@@ -15,6 +15,7 @@
   };
   // A folga antes de medir deixa a mudança assentar; o intervalo medido é o que o run.py confere.
   const fase = async (nome, folga = 1500, dura = 3000) => {
+    diario.passo = nome;
     await espera(folga);
     const inicio = Date.now();
     await espera(dura);
@@ -22,6 +23,8 @@
     await grava();
   };
   const passo = async (nome, promessa, limite = 20000) => {
+    diario.passo = nome;
+    grava();
     const r = await Promise.race([promessa.then(() => "ok"), espera(limite).then(() => "travou")]);
     if (r !== "ok") throw new Error(`${nome}: ${r} (${limite} ms)`);
   };
@@ -33,6 +36,8 @@
   };
 
   try {
+    diario.passo = "roteiro começou";
+    await grava();
     while (!state.config) await espera(100);
     await espera(500);
     diario.porta = state.config.nicknames[2];

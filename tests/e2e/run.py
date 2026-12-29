@@ -25,6 +25,8 @@ SAIDA = TAURI / "target" / "e2e"
 WINDOWS = os.name == "nt"
 APP = SAIDA / ("app-teste.exe" if WINDOWS else "app-teste")
 LIMITE_S = 150
+SEM_AVANCO_S = 45
+DIAGNOSTICO = SAIDA / "diagnostico"
 WEBHOOK = "http://127.0.0.1:9/webhook-antigo"
 
 sinais, conflito = [], threading.Event()
@@ -75,6 +77,30 @@ def compila():
     os.utime(TAURI / "tauri.conf.json")
 
 
+def diagnostica(pid):
+    """Guarda o que ajuda a entender um app parado, já que no GitHub não dá para olhar a tela."""
+    shutil.rmtree(DIAGNOSTICO, ignore_errors=True)
+    DIAGNOSTICO.mkdir(parents=True)
+    if not WINDOWS:
+        subprocess.run(f"ps -eo pid,ppid,stat,wchan:30,args --forest | tail -60 > '{DIAGNOSTICO}/processos.txt'", shell=True)
+        return
+    ps = f"""
+    Get-Process -Id {pid} | Format-List Id,Responding,MainWindowTitle,CPU | Out-File '{DIAGNOSTICO}\\app.txt'
+    Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe' OR ProcessId={pid}" |
+      Format-List ProcessId,ParentProcessId,CommandLine | Out-File -Width 4000 '{DIAGNOSTICO}\\processos.txt'
+    Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+    $r = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $b = New-Object System.Drawing.Bitmap $r.Width, $r.Height
+    [System.Drawing.Graphics]::FromImage($b).CopyFromScreen($r.Location, [System.Drawing.Point]::Empty, $r.Size)
+    $b.Save('{DIAGNOSTICO}\\tela.png')
+    """
+    subprocess.run(["powershell", "-NoProfile", "-Command", ps], timeout=60)
+    cdb = Path(r"C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe")
+    if cdb.exists():
+        with open(DIAGNOSTICO / "pilhas.txt", "wb") as f:
+            subprocess.run([str(cdb), "-pv", "-p", str(pid), "-c", "~*kc 60; qd"], stdout=f, stderr=f, stdin=subprocess.DEVNULL, timeout=90)
+
+
 def roda():
     servidor = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Pagina)
     threading.Thread(target=servidor.serve_forever, daemon=True).start()
@@ -90,13 +116,18 @@ def roda():
     env = {**os.environ, ("APPDATA" if WINDOWS else "XDG_DATA_HOME"): str(dados)}
     app = subprocess.Popen([str(APP)], env=env)
     diario, reaberto, segunda, comeco = {}, False, None, time.time()
+    passo, avanco = None, comeco
     try:
         while time.time() - comeco < LIMITE_S and app.poll() is None and not diario.get("fim"):
             time.sleep(0.3)
             try:
                 diario = json.loads(json.loads(arquivo.read_text("utf-8"))["nicknames"][3] or "{}")
             except (OSError, ValueError):
-                continue  # o app estava gravando
+                pass  # o app estava gravando
+            if diario.get("passo") != passo:
+                passo, avanco = diario.get("passo"), time.time()
+            elif time.time() - avanco > SEM_AVANCO_S:
+                break
             if "quatro_na_tela" in diario.get("fases", {}):
                 conflito.set()
             if "na_bandeja" in diario.get("fases", {}) and not reaberto:
@@ -107,6 +138,12 @@ def roda():
     except subprocess.TimeoutExpired:
         diario["segunda_copia_fechou"] = False
     finally:
+        if app.poll() is None and (not diario.get("fim") or diario.get("erros")):
+            print(f"parou em: {passo or 'antes de o roteiro começar'}", flush=True)
+            try:
+                diagnostica(app.pid)
+            except (OSError, subprocess.SubprocessError) as e:
+                print(f"diagnóstico incompleto: {e}")
         for p in (segunda, app):
             if p and p.poll() is None:
                 p.kill()
