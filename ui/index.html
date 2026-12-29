@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PokeIdle Multi</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- TOP CHROME (74px total: 44px main bar + 30px focused slot bar) -->
+  <header class="topbar">
+    <div class="topbar-row main-row">
+      <div class="brand" title="PokeIdle Multi — Gerenciador Leve (WebView2)">
+        <span class="brand-orb"></span>
+        <span class="brand-name">PokeIdle <b>Multi</b></span>
+      </div>
+
+      <div class="divider"></div>
+
+      <div class="layout-group" role="group" aria-label="Layout">
+        <button class="icon-btn layout-btn" data-layout="1x1" title="1×1 — Foco em 1 conta (menor uso de GPU)">1×1</button>
+        <button class="icon-btn layout-btn" data-layout="1x2" title="1×2 — 2 contas lado a lado">1×2</button>
+        <button class="icon-btn layout-btn" data-layout="2x1" title="2×1 — 2 contas empilhadas">2×1</button>
+        <button class="icon-btn layout-btn" data-layout="2x2" title="2×2 — Grade 4 contas">2×2</button>
+        <button class="icon-btn layout-btn" data-layout="1+3" title="1+3 — 1 principal grande + 3 laterais (Streamer)">1+3</button>
+      </div>
+
+      <div class="divider"></div>
+
+      <div class="slots-bar" id="slotsBar">
+        <!-- Populated dynamically for slots 1..4 -->
+      </div>
+
+      <div class="spacer"></div>
+
+      <div class="actions-group">
+        <button class="tool-btn" id="btnDashboard" title="Painel Unificado de Métricas e Alertas">📊 <span>Painel</span></button>
+        <button class="tool-btn" id="btnLives" title="Painel lateral para lives (Twitch / Kick)">📺 <span>Lives</span></button>
+        <button class="tool-btn" id="btnPrivacy" title="Modo Privacidade / Streamer (oculta nomes e webhooks)">👁️ <span>Privacidade</span></button>
+        <button class="tool-btn" id="btnMuteAll" title="Mutar / Desmutar todas as contas">🔇</button>
+        <button class="tool-btn" id="btnSettings" title="Configurações, Watchdog e Discord Webhook">⚙️</button>
+      </div>
+    </div>
+
+    <!-- Focused Slot Contextual Controls (30px) -->
+    <div class="topbar-row slot-row" id="slotControlRow">
+      <div class="slot-focus-info">
+        <span class="status-dot" id="focusDot"></span>
+        <span class="focus-title" id="focusTitle">Slot 1</span>
+        <span class="focus-meta" id="focusMeta">Desligado</span>
+      </div>
+      <div class="slot-focus-actions">
+        <button class="mini-btn primary" id="btnToggleSlot">▶ Iniciar</button>
+        <button class="mini-btn" id="btnReloadSlot" title="Recarregar página desta conta">↻ Reload</button>
+        <button class="mini-btn" id="btnMuteSlot" title="Mutar / Desmutar som desta conta">🔊 Som</button>
+        <div class="zoom-group">
+          <button class="mini-btn" id="btnZoomOut" title="Diminuir zoom">−</button>
+          <span class="zoom-val" id="focusZoom">100%</span>
+          <button class="mini-btn" id="btnZoomIn" title="Aumentar zoom">+</button>
+          <button class="mini-btn" id="btnZoomReset" title="Resetar zoom">1:1</button>
+        </div>
+        <button class="mini-btn" id="btnEcoSlot" title="Modo Baixa Memória (WebView2 Low Memory Target)">🍃 Eco RAM</button>
+        <button class="mini-btn" id="btnRenameSlot" title="Definir apelido do slot">✏️ Apelido</button>
+        <button class="mini-btn" id="btnHomeSlot" title="Voltar para https://pokeidle.io/">🏠 Home</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- MAIN WORKSPACE AREA (underneath child webviews when slots are OFF, plus docked sidebars) -->
+  <main class="workspace" id="workspace">
+    <!-- Empty/OFF slot placeholders grid (aligned with active layout) -->
+    <section class="viewport-bg" id="viewportBg"></section>
+
+    <!-- DOCKED RIGHT DRAWER: UNIFIED DASHBOARD (360px) -->
+    <aside class="side-drawer hidden" id="drawerDashboard">
+      <div class="drawer-header">
+        <h3>📊 Painel Unificado</h3>
+        <div class="drawer-header-actions">
+          <button class="mini-btn" id="btnRefreshMetrics" title="Atualizar leitura agora">↻</button>
+          <button class="mini-btn" id="btnCloseDashboard">✕</button>
+        </div>
+      </div>
+
+      <div class="drawer-body">
+        <div class="summary-grid">
+          <div class="stat-card">
+            <span class="stat-label">Total XP/h</span>
+            <strong class="stat-value gold" id="sumXpH">0/h</strong>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">Lucro Líquido/h</span>
+            <strong class="stat-value green" id="sumCoinsH">0/h</strong>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">Abates/h</span>
+            <strong class="stat-value" id="sumKillsH">0/h</strong>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">Contas Ativas</span>
+            <strong class="stat-value purple" id="sumActive">0 / 4</strong>
+          </div>
+        </div>
+
+        <div class="section-title">Status por Conta (Somente Leitura)</div>
+        <div class="account-cards" id="dashboardCards"></div>
+
+        <div class="section-title">
+          <span>Alertas & Eventos Recentes</span>
+          <button class="link-btn" id="btnClearEvents">Limpar</button>
+        </div>
+        <div class="events-list" id="eventsList">
+          <div class="empty-note">Nenhum alerta registrado ainda.</div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- DOCKED RIGHT DRAWER: LIVES (Twitch / Kick) — Header sits in shell; native WebView2 renders below it -->
+    <aside class="side-drawer lives-drawer hidden" id="drawerLives">
+      <div class="lives-chrome">
+        <div class="lives-top">
+          <div class="lives-tabs">
+            <button class="mini-btn" id="btnLiveTwitch">🟣 Twitch</button>
+            <button class="mini-btn" id="btnLiveKick">🟢 Kick</button>
+          </div>
+          <div class="lives-controls">
+            <button class="mini-btn" id="btnLiveMute" title="Mutar/Desmutar Live">🔇</button>
+            <button class="mini-btn" id="btnLiveReload" title="Recarregar Live">↻</button>
+            <button class="mini-btn danger" id="btnLiveUnload" title="Fechar WebView de Live e liberar 100% da RAM">⏹ RAM</button>
+            <button class="mini-btn" id="btnCloseLives" title="Ocultar painel">✕</button>
+          </div>
+        </div>
+        <form class="lives-url-form" id="livesUrlForm">
+          <input type="text" id="livesUrlInput" placeholder="https://www.twitch.tv/canal ou kick.com/canal" />
+          <button type="submit" class="mini-btn primary">Ir</button>
+        </form>
+      </div>
+      <div class="lives-placeholder" id="livesPlaceholder">
+        <p>📺 Painel de Lives desligado para economizar RAM.</p>
+        <p class="muted">Escolha Twitch ou Kick acima (ou digite o canal) para abrir em sessão isolada.</p>
+      </div>
+    </aside>
+
+    <!-- FULL-AREA SETTINGS OVERLAY (hides game webviews while open; accounts keep running in background!) -->
+    <section class="settings-overlay hidden" id="settingsOverlay">
+      <div class="settings-panel">
+        <div class="settings-header">
+          <div>
+            <h2>⚙️ Configurações do PokeIdle Multi</h2>
+            <p class="muted">Suas contas continuam rodando normalmente em segundo plano enquanto esta tela está aberta.</p>
+          </div>
+          <button class="mini-btn primary" id="btnCloseSettings">✓ Salvar e Voltar</button>
+        </div>
+
+        <div class="settings-grid">
+          <div class="settings-card">
+            <h3>🖥️ Desempenho & Bandeja (Ideal p/ 8 GB RAM)</h3>
+            <label class="toggle-row">
+              <span>Minimizar para a bandeja (System Tray) ao fechar a janela</span>
+              <input type="checkbox" id="cfgMinimizeToTray" />
+            </label>
+            <label class="toggle-row">
+              <span>Ativar Modo Baixa Memória (WebView2 Low Memory) por padrão</span>
+              <input type="checkbox" id="cfgLowMemoryDefault" />
+            </label>
+            <label class="toggle-row">
+              <span>Iniciar contas mutadas por padrão</span>
+              <input type="checkbox" id="cfgStartMuted" />
+            </label>
+            <label class="field-row">
+              <span>Intervalo de leitura do monitor (segundos)</span>
+              <input type="number" id="cfgPollSeconds" min="5" max="60" />
+            </label>
+          </div>
+
+          <div class="settings-card">
+            <h3>🛡️ Watchdog & Alertas Seguros</h3>
+            <label class="toggle-row">
+              <span>Alertar em "Conta aberta em outro lugar" (nunca clica sozinho)</span>
+              <input type="checkbox" id="cfgAlertConflict" />
+            </label>
+            <label class="toggle-row">
+              <span>Alertar quando ficar "reconectando..." / desconectado</span>
+              <input type="checkbox" id="cfgAlertDisconnect" />
+            </label>
+            <label class="toggle-row">
+              <span>Auto-Reload seguro em aba travada/branca (após 60s, c/ cooldown)</span>
+              <input type="checkbox" id="cfgAutoReloadStuck" />
+            </label>
+            <label class="toggle-row">
+              <span>Notificações no Windows (Toast)</span>
+              <input type="checkbox" id="cfgDesktopNotif" />
+            </label>
+            <label class="field-row">
+              <span>Alertar produção parada após (minutos sem XP)</span>
+              <input type="number" id="cfgIdleMinutes" min="1" max="60" />
+            </label>
+            <div class="triple-fields">
+              <label>
+                <span>Alerta Poções &lt;</span>
+                <input type="number" id="cfgMinPotions" min="0" max="999" />
+              </label>
+              <label>
+                <span>Pokébolas &lt;</span>
+                <input type="number" id="cfgMinBalls" min="0" max="999" />
+              </label>
+              <label>
+                <span>Revives &lt;</span>
+                <input type="number" id="cfgMinRevives" min="0" max="999" />
+              </label>
+            </div>
+          </div>
+
+          <div class="settings-card full-span">
+            <h3>💬 Discord Webhook (Alertas no celular / PC)</h3>
+            <p class="muted">Receba alertas de produção parada, queda de conexão, conta aberta em outro lugar ou suprimentos baixos direto no seu Discord.</p>
+            <div class="webhook-row">
+              <input type="password" id="cfgWebhookUrl" placeholder="https://discord.com/api/webhooks/..." />
+              <button class="mini-btn" id="btnToggleWebhookVis" title="Mostrar/ocultar URL">👁️</button>
+              <button class="mini-btn primary" id="btnTestWebhook">Testar Webhook</button>
+            </div>
+            <span class="webhook-status" id="webhookStatus"></span>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- BOTTOM STATUS BAR (26px) -->
+  <footer class="statusbar">
+    <div class="status-left">
+      <span class="sys-pill" id="sysRamFree" title="Memória RAM livre no Windows">💾 RAM Livre: -- GB</span>
+      <span class="sys-pill" id="sysRamApp" title="Uso de RAM estimado do processo principal">⚡ Host: -- MB</span>
+    </div>
+    <div class="status-center">
+      <span id="barTotalXp">XP/h: 0</span>
+      <span class="sep">·</span>
+      <span id="barTotalCoins">Lucro/h: 0</span>
+      <span class="sep">·</span>
+      <span id="barActiveSlots">Contas: 0/4</span>
+    </div>
+    <div class="status-right">
+      <button class="status-alert-btn" id="barLastAlert" title="Clique para ver o histórico de alertas">🟢 Tudo normal</button>
+    </div>
+  </footer>
+
+  <!-- Rename Slot Modal (only opens when needed, hides webviews momentarily) -->
+  <div class="mini-modal hidden" id="renameModal">
+    <div class="mini-modal-box">
+      <h4 id="renameModalTitle">Apelido do Slot</h4>
+      <input type="text" id="renameInput" maxlength="24" placeholder="Ex: Main _kenai" />
+      <div class="mini-modal-actions">
+        <button class="mini-btn" id="btnCancelRename">Cancelar</button>
+        <button class="mini-btn primary" id="btnSaveRename">Salvar</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

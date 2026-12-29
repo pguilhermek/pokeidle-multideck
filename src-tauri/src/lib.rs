@@ -1,0 +1,676 @@
+mod alerts;
+mod config;
+mod sysmem;
+
+use alerts::{send_discord_webhook, show_windows_toast, AlertEvent};
+use config::{load_config, profile_dir, save_config as persist_config, AppConfig, LayoutRequest};
+use pokeidle_core::parser::{parse_hud_snapshot, SlotTelemetry};
+use pokeidle_core::watchdog::{Decision, WatchdogSettings, WatchdogSlot};
+use serde::Deserialize;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::webview::WebviewBuilder;
+use tauri::{
+    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, State, Url, Webview, WebviewUrl,
+    WindowBuilder, WindowEvent,
+};
+
+const TOP_BAR_H: f64 = 74.0;
+const BOT_BAR_H: f64 = 26.0;
+const DRAWER_W: f64 = 360.0;
+const LIVES_CHROME_H: f64 = 68.0;
+const GAP: f64 = 2.0;
+
+struct SharedState {
+    config: Mutex<AppConfig>,
+    layout: Mutex<LayoutRequest>,
+    active_slots: Mutex<[bool; 4]>,
+    watchdog: Mutex<[WatchdogSlot; 4]>,
+    quitting: Mutex<bool>,
+    /// Serializa abrir/fechar WebViews. Só pode ser travado em comandos `async`:
+    /// travar na thread da janela congelaria o app.
+    webview_ops: Mutex<()>,
+}
+
+fn slot_label(slot_id: u8) -> String {
+    format!("slot-{slot_id}")
+}
+
+#[cfg(windows)]
+fn apply_webview_mute(wv: &Webview, muted: bool) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_8;
+    use windows::core::Interface;
+
+    let _ = wv.with_webview(move |pw| unsafe {
+        if let Ok(core) = pw.controller().CoreWebView2() {
+            if let Ok(core8) = core.cast::<ICoreWebView2_8>() {
+                let _ = core8.SetIsMuted(muted);
+            }
+        }
+    });
+}
+
+#[cfg(not(windows))]
+fn apply_webview_mute(_wv: &Webview, _muted: bool) {}
+
+#[cfg(windows)]
+fn apply_webview_low_memory(wv: &Webview, low: bool) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+    };
+    use windows::core::Interface;
+
+    let _ = wv.with_webview(move |pw| unsafe {
+        if let Ok(core) = pw.controller().CoreWebView2() {
+            if let Ok(core19) = core.cast::<ICoreWebView2_19>() {
+                let level = if low {
+                    COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+                } else {
+                    COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+                };
+                let _ = core19.SetMemoryUsageTargetLevel(level);
+            }
+        }
+    });
+}
+
+#[cfg(not(windows))]
+fn apply_webview_low_memory(_wv: &Webview, _low: bool) {}
+
+#[derive(Deserialize)]
+struct RawDomSnapshot {
+    title: String,
+    body: String,
+}
+
+/// Strictly read-only HUD text snapshot (never mutates DOM or dispatches inputs)
+#[cfg(windows)]
+fn read_slot_snapshot(app: AppHandle, state: Arc<SharedState>, slot_id: u8) {
+    use webview2_com::ExecuteScriptCompletedHandler;
+    use windows::core::{HSTRING, PCWSTR};
+
+    let Some(wv) = app.get_webview(&slot_label(slot_id)) else {
+        return;
+    };
+
+    let script = r#"(() => JSON.stringify({
+        title: document.title || "",
+        body: document.body ? (document.body.innerText || "").slice(0, 6000) : ""
+    }))()"#;
+
+    let app_cb = app.clone();
+    let state_cb = state.clone();
+    let _ = wv.with_webview(move |pw| unsafe {
+        if let Ok(core) = pw.controller().CoreWebView2() {
+            let hscript = HSTRING::from(script);
+            let handler = ExecuteScriptCompletedHandler::create(Box::new(move |err, result_json| {
+                if err.is_ok() {
+                    if let Ok(inner_json) = serde_json::from_str::<String>(&result_json) {
+                        if let Ok(snap) = serde_json::from_str::<RawDomSnapshot>(&inner_json) {
+                            let telemetry = parse_hud_snapshot(slot_id, &snap.title, &snap.body);
+                            process_telemetry(&app_cb, &state_cb, telemetry);
+                        }
+                    }
+                }
+                Ok(())
+            }));
+            let _ = core.ExecuteScript(PCWSTR(hscript.as_ptr()), &handler);
+        }
+    });
+}
+
+#[cfg(not(windows))]
+fn read_slot_snapshot(_app: AppHandle, _state: Arc<SharedState>, _slot_id: u8) {}
+
+fn emit_alert(app: &AppHandle, cfg: &AppConfig, slot_id: u8, level: &str, title: &str, msg: &str) {
+    let ev = AlertEvent::now(slot_id, level, msg);
+    let _ = app.emit_to("shell", "slot-alert", &ev);
+
+    if cfg.desktop_notifications {
+        show_windows_toast(title, msg);
+    }
+
+    if !cfg.discord_webhook_url.trim().is_empty() {
+        let url = cfg.discord_webhook_url.clone();
+        let t = title.to_string();
+        let m = msg.to_string();
+        let color = match level {
+            "err" => 0xEF4444,
+            "warn" => 0xF59E0B,
+            _ => 0x22C55E,
+        };
+        tauri::async_runtime::spawn(async move {
+            let _ = send_discord_webhook(&url, &t, &m, color).await;
+        });
+    }
+}
+
+fn watchdog_settings(cfg: &AppConfig) -> WatchdogSettings {
+    WatchdogSettings {
+        alert_conflict: cfg.alert_conflict,
+        alert_disconnect: cfg.alert_disconnect,
+        auto_reload_stuck: cfg.auto_reload_stuck,
+        idle_alert_minutes: cfg.idle_alert_minutes,
+        min_potions: cfg.min_potions,
+        min_pokeballs: cfg.min_pokeballs,
+        min_revives: cfg.min_revives,
+    }
+}
+
+fn slot_name(cfg: &AppConfig, slot_id: u8, trainer: &str) -> String {
+    let nickname = &cfg.nicknames[(slot_id - 1) as usize];
+    if !nickname.is_empty() {
+        nickname.clone()
+    } else if !trainer.is_empty() {
+        trainer.to_string()
+    } else {
+        format!("Slot {slot_id}")
+    }
+}
+
+fn apply_decision(app: &AppHandle, cfg: &AppConfig, slot_id: u8, decision: Decision) {
+    for a in decision.alerts {
+        emit_alert(app, cfg, slot_id, a.level, &a.title, &a.message);
+    }
+    if decision.reload {
+        if let Some(wv) = app.get_webview(&slot_label(slot_id)) {
+            let _ = wv.reload();
+        }
+    }
+}
+
+fn process_telemetry(app: &AppHandle, state: &Arc<SharedState>, t: SlotTelemetry) {
+    let _ = app.emit_to("shell", "slot-telemetry", &t);
+
+    let cfg = state.config.lock().unwrap().clone();
+    let name = slot_name(&cfg, t.slot_id, &t.trainer);
+    let decision = state.watchdog.lock().unwrap()[(t.slot_id - 1) as usize].on_telemetry(
+        &t,
+        &name,
+        &watchdog_settings(&cfg),
+        Instant::now(),
+    );
+    apply_decision(app, &cfg, t.slot_id, decision);
+}
+
+/// Pede uma leitura de cada conta ativa e trata as que pararam de responder.
+fn poll_active_slots(app: &AppHandle, state: &Arc<SharedState>) {
+    let active = *state.active_slots.lock().unwrap();
+    let cfg = state.config.lock().unwrap().clone();
+    for slot_id in 1..=4u8 {
+        let idx = (slot_id - 1) as usize;
+        if !active[idx] {
+            continue;
+        }
+        let now = Instant::now();
+        let decision = {
+            let mut guard = state.watchdog.lock().unwrap();
+            let d = guard[idx].check_unresponsive(
+                slot_id,
+                &slot_name(&cfg, slot_id, ""),
+                &watchdog_settings(&cfg),
+                now,
+            );
+            guard[idx].on_poll_sent(now);
+            d
+        };
+        apply_decision(app, &cfg, slot_id, decision);
+        read_slot_snapshot(app.clone(), state.clone(), slot_id);
+    }
+}
+
+fn apply_layout_internal(app: &AppHandle, req: &LayoutRequest) {
+    let Some(win) = app.get_window("main") else {
+        return;
+    };
+    let Ok(phys_size) = win.inner_size() else {
+        return;
+    };
+    let scale = win.scale_factor().unwrap_or(1.0);
+    let win_w = (phys_size.width as f64 / scale).max(400.0);
+    let win_h = (phys_size.height as f64 / scale).max(300.0);
+
+    // Keep shell always filling the entire native window
+    if let Some(shell) = app.get_webview("shell") {
+        let _ = shell.set_position(LogicalPosition::new(0.0, 0.0));
+        let _ = shell.set_size(LogicalSize::new(win_w, win_h));
+    }
+
+    let drawer_open = req.drawer == "dashboard" || req.drawer == "lives";
+    let avail_w = (win_w - if drawer_open { DRAWER_W } else { 0.0 } - GAP * 2.0).max(100.0);
+    let avail_h = (win_h - TOP_BAR_H - BOT_BAR_H - GAP * 2.0).max(100.0);
+    let ox = GAP;
+    let oy = TOP_BAR_H + GAP;
+
+    // Position Lives webview if drawer == "lives" and not blocked by modal overlay
+    if let Some(lives_wv) = app.get_webview("lives") {
+        if !req.overlay_open && req.drawer == "lives" && req.lives_loaded {
+            let lx = win_w - DRAWER_W + 1.0;
+            let ly = TOP_BAR_H + LIVES_CHROME_H;
+            let lw = (DRAWER_W - 2.0).max(100.0);
+            let lh = (win_h - TOP_BAR_H - BOT_BAR_H - LIVES_CHROME_H).max(80.0);
+            let _ = lives_wv.set_position(LogicalPosition::new(lx, ly));
+            let _ = lives_wv.set_size(LogicalSize::new(lw, lh));
+            let _ = lives_wv.show();
+        } else {
+            let _ = lives_wv.hide();
+        }
+    }
+
+    // Compute slot rects for visible_slots
+    let mut rects: HashMap<u8, (f64, f64, f64, f64)> = HashMap::new();
+    let vis = &req.visible_slots;
+
+    match req.layout.as_str() {
+        "1x1" => {
+            if let Some(&id) = vis.first() {
+                rects.insert(id, (ox, oy, avail_w, avail_h));
+            }
+        }
+        "1x2" => {
+            let half_w = (avail_w - GAP) / 2.0;
+            if let Some(&a) = vis.first() {
+                rects.insert(a, (ox, oy, half_w, avail_h));
+            }
+            if let Some(&b) = vis.get(1) {
+                rects.insert(b, (ox + half_w + GAP, oy, half_w, avail_h));
+            }
+        }
+        "2x1" => {
+            let half_h = (avail_h - GAP) / 2.0;
+            if let Some(&a) = vis.first() {
+                rects.insert(a, (ox, oy, avail_w, half_h));
+            }
+            if let Some(&b) = vis.get(1) {
+                rects.insert(b, (ox, oy + half_h + GAP, avail_w, half_h));
+            }
+        }
+        "1+3" => {
+            let main_w = (avail_w - GAP) * (2.0 / 3.0);
+            let side_w = avail_w - GAP - main_w;
+            let third_h = (avail_h - GAP * 2.0) / 3.0;
+            if let Some(&a) = vis.first() {
+                rects.insert(a, (ox, oy, main_w, avail_h));
+            }
+            for (i, &id) in vis.iter().skip(1).take(3).enumerate() {
+                let y = oy + (i as f64) * (third_h + GAP);
+                rects.insert(id, (ox + main_w + GAP, y, side_w, third_h));
+            }
+        }
+        _ => {
+            // 2x2 grid
+            let half_w = (avail_w - GAP) / 2.0;
+            let half_h = (avail_h - GAP) / 2.0;
+            let coords = [
+                (ox, oy),
+                (ox + half_w + GAP, oy),
+                (ox, oy + half_h + GAP),
+                (ox + half_w + GAP, oy + half_h + GAP),
+            ];
+            for (i, &id) in vis.iter().take(4).enumerate() {
+                rects.insert(id, (coords[i].0, coords[i].1, half_w, half_h));
+            }
+        }
+    }
+
+    for slot_id in 1..=4u8 {
+        if let Some(wv) = app.get_webview(&slot_label(slot_id)) {
+            if req.overlay_open {
+                let _ = wv.hide();
+            } else if let Some(&(x, y, w, h)) = rects.get(&slot_id) {
+                let _ = wv.set_position(LogicalPosition::new(x, y));
+                let _ = wv.set_size(LogicalSize::new(w.max(60.0), h.max(60.0)));
+                let _ = wv.show();
+            } else {
+                // Hidden slots stay alive & farming in background!
+                let _ = wv.hide();
+            }
+        }
+    }
+}
+
+#[tauri::command]
+fn get_config(state: State<'_, Arc<SharedState>>) -> AppConfig {
+    state.config.lock().unwrap().clone()
+}
+
+#[tauri::command]
+fn save_config(state: State<'_, Arc<SharedState>>, config: AppConfig) -> Result<(), String> {
+    persist_config(&config)?;
+    *state.config.lock().unwrap() = config;
+    Ok(())
+}
+
+#[tauri::command]
+fn update_layout(app: AppHandle, state: State<'_, Arc<SharedState>>, req: LayoutRequest) {
+    *state.layout.lock().unwrap() = req.clone();
+    apply_layout_internal(&app, &req);
+}
+
+// Precisa ser `async`: no Windows, criar uma WebView em comando síncrono congela o app.
+#[tauri::command]
+async fn start_slot(app: AppHandle, state: State<'_, Arc<SharedState>>, slot_id: u8) -> Result<(), String> {
+    if !(1..=4).contains(&slot_id) {
+        return Err("Slot inválido".into());
+    }
+    let _ops = state.webview_ops.lock().unwrap();
+    let label = slot_label(slot_id);
+    if app.get_webview(&label).is_some() {
+        state.active_slots.lock().unwrap()[(slot_id - 1) as usize] = true;
+        return Ok(());
+    }
+
+    let win = app.get_window("main").ok_or("Janela principal não encontrada")?;
+    let url = Url::parse("https://pokeidle.io/").map_err(|e| e.to_string())?;
+    let cfg = state.config.lock().unwrap().clone();
+
+    let wv = win
+        .add_child(
+            WebviewBuilder::new(&label, WebviewUrl::External(url))
+                .data_directory(profile_dir(&label))
+                .zoom_hotkeys_enabled(true),
+            LogicalPosition::new(GAP, TOP_BAR_H + GAP),
+            LogicalSize::new(800.0, 500.0),
+        )
+        .map_err(|e| e.to_string())?;
+
+    if cfg.start_muted {
+        apply_webview_mute(&wv, true);
+    }
+    if cfg.low_memory_default {
+        apply_webview_low_memory(&wv, true);
+    }
+
+    state.active_slots.lock().unwrap()[(slot_id - 1) as usize] = true;
+    state.watchdog.lock().unwrap()[(slot_id - 1) as usize] = WatchdogSlot::default();
+
+    let layout = state.layout.lock().unwrap().clone();
+    apply_layout_internal(&app, &layout);
+    Ok(())
+}
+
+#[tauri::command]
+async fn stop_slot(app: AppHandle, state: State<'_, Arc<SharedState>>, slot_id: u8) -> Result<(), String> {
+    if !(1..=4).contains(&slot_id) {
+        return Err("Slot inválido".into());
+    }
+    let _ops = state.webview_ops.lock().unwrap();
+    state.active_slots.lock().unwrap()[(slot_id - 1) as usize] = false;
+    state.watchdog.lock().unwrap()[(slot_id - 1) as usize] = WatchdogSlot::default();
+    if let Some(wv) = app.get_webview(&slot_label(slot_id)) {
+        wv.close().map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn reload_slot(app: AppHandle, slot_id: u8) -> Result<(), String> {
+    if let Some(wv) = app.get_webview(&slot_label(slot_id)) {
+        wv.reload().map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn navigate_slot(app: AppHandle, slot_id: u8, url: String) -> Result<(), String> {
+    let parsed = Url::parse(&url).map_err(|e| e.to_string())?;
+    if let Some(wv) = app.get_webview(&slot_label(slot_id)) {
+        wv.navigate(parsed).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn set_slot_mute(app: AppHandle, slot_id: u8, muted: bool) {
+    if let Some(wv) = app.get_webview(&slot_label(slot_id)) {
+        apply_webview_mute(&wv, muted);
+    }
+}
+
+#[tauri::command]
+fn set_slot_zoom(app: AppHandle, slot_id: u8, zoom: f64) -> Result<(), String> {
+    if let Some(wv) = app.get_webview(&slot_label(slot_id)) {
+        wv.set_zoom(zoom.clamp(0.5, 1.5)).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn set_slot_eco(app: AppHandle, slot_id: u8, low_memory: bool) {
+    if let Some(wv) = app.get_webview(&slot_label(slot_id)) {
+        apply_webview_low_memory(&wv, low_memory);
+    }
+}
+
+// Precisa ser `async` pelo mesmo motivo de `start_slot`.
+#[tauri::command]
+async fn open_lives(
+    app: AppHandle,
+    state: State<'_, Arc<SharedState>>,
+    url: String,
+    muted: bool,
+) -> Result<(), String> {
+    let parsed = Url::parse(&url).map_err(|e| e.to_string())?;
+    let _ops = state.webview_ops.lock().unwrap();
+    if let Some(wv) = app.get_webview("lives") {
+        wv.navigate(parsed).map_err(|e| e.to_string())?;
+        apply_webview_mute(&wv, muted);
+        return Ok(());
+    }
+    let win = app.get_window("main").ok_or("Janela principal não encontrada")?;
+    let wv = win
+        .add_child(
+            WebviewBuilder::new("lives", WebviewUrl::External(parsed))
+                .data_directory(profile_dir("lives")),
+            LogicalPosition::new(800.0, TOP_BAR_H + LIVES_CHROME_H),
+            LogicalSize::new(DRAWER_W, 500.0),
+        )
+        .map_err(|e| e.to_string())?;
+
+    apply_webview_mute(&wv, muted);
+    apply_webview_low_memory(&wv, true);
+
+    let layout = state.layout.lock().unwrap().clone();
+    apply_layout_internal(&app, &layout);
+    Ok(())
+}
+
+#[tauri::command]
+fn set_lives_mute(app: AppHandle, muted: bool) {
+    if let Some(wv) = app.get_webview("lives") {
+        apply_webview_mute(&wv, muted);
+    }
+}
+
+#[tauri::command]
+fn reload_lives(app: AppHandle) -> Result<(), String> {
+    if let Some(wv) = app.get_webview("lives") {
+        wv.reload().map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn close_lives(app: AppHandle, state: State<'_, Arc<SharedState>>) -> Result<(), String> {
+    let _ops = state.webview_ops.lock().unwrap();
+    if let Some(wv) = app.get_webview("lives") {
+        wv.close().map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn test_webhook(url: String) -> Result<(), String> {
+    send_discord_webhook(
+        &url,
+        "✅ PokeIdle Multi conectado!",
+        "Os alertas de produção parada, queda de conexão, conta aberta em outro lugar e suprimentos baixos estão configurados corretamente.",
+        0x9333EA,
+    )
+    .await
+}
+
+#[tauri::command]
+fn poll_now(app: AppHandle, state: State<'_, Arc<SharedState>>) {
+    poll_active_slots(&app, state.inner());
+    let stats = sysmem::read_system_stats();
+    let _ = app.emit_to("shell", "system-stats", &stats);
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    // Keep background / hidden / tray webviews running idle timers without Chromium throttling,
+    // while capping V8 heap cleanly for 8 GB (6.95 GB usable) RAM machines.
+    if std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").is_err() {
+        std::env::set_var(
+            "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
+            "--disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows --js-flags=--max-old-space-size=384",
+        );
+    }
+
+    let shared = Arc::new(SharedState {
+        config: Mutex::new(load_config()),
+        layout: Mutex::new(LayoutRequest::default()),
+        active_slots: Mutex::new([false; 4]),
+        watchdog: Mutex::new([
+            WatchdogSlot::default(),
+            WatchdogSlot::default(),
+            WatchdogSlot::default(),
+            WatchdogSlot::default(),
+        ]),
+        quitting: Mutex::new(false),
+        webview_ops: Mutex::new(()),
+    });
+
+    let shared_setup = shared.clone();
+
+    tauri::Builder::default()
+        .manage(shared)
+        .invoke_handler(tauri::generate_handler![
+            get_config,
+            save_config,
+            update_layout,
+            start_slot,
+            stop_slot,
+            reload_slot,
+            navigate_slot,
+            set_slot_mute,
+            set_slot_zoom,
+            set_slot_eco,
+            open_lives,
+            set_lives_mute,
+            reload_lives,
+            close_lives,
+            test_webhook,
+            poll_now,
+        ])
+        .setup(move |app| {
+            let main_win = WindowBuilder::new(app, "main")
+                .title("PokeIdle Multi")
+                .inner_size(1280.0, 760.0)
+                .min_inner_size(900.0, 560.0)
+                .center()
+                .build()?;
+
+            let _shell = main_win.add_child(
+                WebviewBuilder::new("shell", WebviewUrl::App("index.html".into()))
+                    .data_directory(profile_dir("shell")),
+                LogicalPosition::new(0.0, 0.0),
+                LogicalSize::new(1280.0, 760.0),
+            )?;
+
+            // Handle resize & close-to-tray
+            let handle_evt = app.handle().clone();
+            let state_evt = shared_setup.clone();
+            main_win.on_window_event(move |event| match event {
+                WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                    let req = state_evt.layout.lock().unwrap().clone();
+                    apply_layout_internal(&handle_evt, &req);
+                }
+                WindowEvent::CloseRequested { api, .. } => {
+                    let quitting = *state_evt.quitting.lock().unwrap();
+                    let min_tray = state_evt.config.lock().unwrap().minimize_to_tray;
+                    if !quitting && min_tray {
+                        api.prevent_close();
+                        if let Some(w) = handle_evt.get_window("main") {
+                            let _ = w.hide();
+                        }
+                    }
+                }
+                _ => {}
+            });
+
+            // Build native System Tray
+            let show_item = MenuItem::with_id(app, "show", "Abrir PokeIdle Multi", true, None::<&str>)?;
+            let mute_item = MenuItem::with_id(app, "mute_all", "Mutar todas as contas", true, None::<&str>)?;
+            let unmute_item = MenuItem::with_id(app, "unmute_all", "Desmutar todas as contas", true, None::<&str>)?;
+            let quit_item = MenuItem::with_id(app, "quit", "Sair completamente", true, None::<&str>)?;
+            let tray_menu = Menu::with_items(app, &[&show_item, &mute_item, &unmute_item, &quit_item])?;
+
+            let state_tray = shared_setup.clone();
+            let mut tray_builder = TrayIconBuilder::new()
+                .menu(&tray_menu)
+                .tooltip("PokeIdle Multi — Contas rodando em segundo plano")
+                .on_menu_event(move |app, event| match event.id.as_ref() {
+                    "show" => {
+                        if let Some(w) = app.get_window("main") {
+                            let _ = w.unminimize();
+                            let _ = w.show();
+                            let _ = w.set_focus();
+                        }
+                    }
+                    "mute_all" => {
+                        let _ = app.emit_to("shell", "tray-mute-all", true);
+                    }
+                    "unmute_all" => {
+                        let _ = app.emit_to("shell", "tray-mute-all", false);
+                    }
+                    "quit" => {
+                        *state_tray.quitting.lock().unwrap() = true;
+                        app.exit(0);
+                    }
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        let app = tray.app_handle();
+                        if let Some(w) = app.get_window("main") {
+                            let _ = w.unminimize();
+                            let _ = w.show();
+                            let _ = w.set_focus();
+                        }
+                    }
+                });
+
+            if let Some(icon) = app.default_window_icon().cloned() {
+                tray_builder = tray_builder.icon(icon);
+            }
+            tray_builder.build(app)?;
+
+            // Background Watchdog + System RAM Monitor thread
+            let handle_bg = app.handle().clone();
+            let state_bg = shared_setup.clone();
+            std::thread::spawn(move || loop {
+                let poll_secs = state_bg.config.lock().unwrap().poll_seconds.clamp(5, 60);
+                std::thread::sleep(Duration::from_secs(poll_secs));
+
+                let stats = sysmem::read_system_stats();
+                let _ = handle_bg.emit_to("shell", "system-stats", &stats);
+
+                poll_active_slots(&handle_bg, &state_bg);
+            });
+
+            Ok(())
+        })
+        .run(tauri::generate_context!())
+        .expect("Erro ao iniciar PokeIdle Multi");
+}

@@ -1,0 +1,9 @@
+[package]
+name = "pokeidle-core"
+version = "0.1.0"
+description = "Regras do PokeIdle Multi sem dependência de janela: leitura do HUD e watchdog"
+edition = "2021"
+
+[dependencies]
+regex = "1"
+serde = { version = "1", features = ["derive"] }

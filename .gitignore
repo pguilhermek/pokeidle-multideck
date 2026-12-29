@@ -1,0 +1,14 @@
+# Saída de compilação (vários GB)
+target/
+src-tauri/gen/
+
+# Segredos e configuração local (o webhook do Discord fica em %APPDATA%, fora daqui)
+.env
+.env.*
+config.json
+
+# Prints do jogo: mostram seu nick e o chat de outros jogadores
+prints de automações ingame/
+
+*.log
+Thumbs.db
