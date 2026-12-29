@@ -3,6 +3,7 @@ name = "pokeidle-core"
 version = "0.1.0"
 description = "Regras do PokeIdle MultiDeck sem dependência de janela: leitura do HUD e watchdog"
 edition = "2021"
+license = "GPL-3.0-only"
 
 [dependencies]
 regex = "1"

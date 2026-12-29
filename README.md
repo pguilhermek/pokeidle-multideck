@@ -17,6 +17,8 @@ Para Windows e Linux · Interface em português
 
 O pokeidle.io só rende enquanto a página está aberta. Com várias contas, isso costuma significar várias janelas do navegador ligadas o dia todo. O MultiDeck junta tudo em um app pequeno, mostra como cada conta está indo e avisa quando alguma para.
 
+Inspirado em ferramentas que aparecem em lives de streamers.
+
 > **Projeto de fã, independente.** Não tem vínculo com o pokeidle.io, a Nintendo, a Game Freak, a Creatures ou The Pokémon Company.
 
 ## O que ele faz
@@ -168,6 +170,8 @@ Abra uma [issue](../../issues) com o seu sistema, a versão do app e o que acont
 
 ## Licença
 
-Ainda não definida. Por enquanto, todos os direitos são reservados.
+Copyright (C) 2026 pguilhermek. Distribuído sob a [GPL-3.0](LICENSE).
+
+Você pode usar, estudar, modificar e distribuir o app. Se distribuir uma versão modificada, precisa liberar o código dela com a mesma licença. O app é oferecido sem garantia.
 
 Pokémon e os nomes relacionados são marcas dos seus respectivos donos.
