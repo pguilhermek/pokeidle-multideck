@@ -5,7 +5,7 @@
     "shortDescription": "Gerenciador multi-contas leve para pokeidle.io",
     "linux": {
       "deb": { "depends": ["libwebkit2gtk-4.1-0 (>= 2.42)", "gstreamer1.0-plugins-good"] },
-      "rpm": { "depends": ["webkit2gtk4.1 >= 2.42", "gstreamer1-plugins-good"] }
+      "rpm": { "depends": ["webkit2gtk4.1", "gstreamer1-plugins-good"] }
     }
   }
 }

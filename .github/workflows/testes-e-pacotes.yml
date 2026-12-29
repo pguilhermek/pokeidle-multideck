@@ -107,14 +107,20 @@ jobs:
           if [ $codigo -ne 124 ]; then echo "o app fechou sozinho, código $codigo"; exit 1; fi
           test -s ~/.local/share/pokeidle-multideck/config.json
           S
-          for img in debian:12 debian:13 ubuntu:22.04 ubuntu:24.04; do
-            echo "::group::$img"
-            docker run --rm --shm-size=512m -v "$PWD/pacotes:/p" $img bash -ec 'apt-get update -qq; DEBIAN_FRONTEND=noninteractive apt-get install -yqq /p/app.deb xvfb xauth dbus >/dev/null 2>&1; bash /p/abre.sh'
-            echo "::endgroup::"; echo "$img: ok"
-          done
-          echo "::group::fedora"
-          docker run --rm --shm-size=512m -v "$PWD/pacotes:/p" fedora:latest bash -ec 'dnf install -yq /p/app.rpm xorg-x11-server-Xvfb xauth dbus-daemon >/dev/null 2>&1; bash /p/abre.sh'
-          echo "::endgroup::"; echo "fedora: ok"
+          testa() { # imagem, comando que instala
+            log="pacotes/${1//:/-}.log"
+            if docker run --rm --shm-size=512m -v "$PWD/pacotes:/p" "$1" bash -ec "$2; bash /p/abre.sh" > "$log" 2>&1; then
+              echo "$1: ok"
+            else
+              echo "$1: FALHOU"; tail -40 "$log"; touch pacotes/falhou
+            fi
+          }
+          APT='apt-get update -qq; DEBIAN_FRONTEND=noninteractive apt-get install -yqq /p/app.deb xvfb xauth dbus'
+          DNF='dnf install -y /p/app.rpm /usr/bin/xvfb-run /usr/bin/xauth /usr/bin/dbus-run-session'
+          for img in debian:12 debian:13 ubuntu:22.04 ubuntu:24.04; do testa $img "$APT" & done
+          testa fedora:latest "$DNF" &
+          wait
+          test ! -e pacotes/falhou
 
       - uses: actions/upload-artifact@v4
         with:
