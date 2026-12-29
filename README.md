@@ -1,53 +1,173 @@
+<div align="center">
+
 # PokeIdle MultiDeck
 
-Gerenciador multi-contas leve para **pokeidle.io** para **Windows e Linux**, construído em **Tauri v2 (Rust + motor web do sistema: WebView2 no Windows, WebKitGTK no Linux)**, otimizado para PCs com **8 GB de RAM (~6–7 GB utilizáveis)**.
+**Até 4 contas do [pokeidle.io](https://pokeidle.io/) em uma janela só, sem deixar o navegador aberto.**
 
-## Recursos incluídos
-- **4 sessões 100% isoladas** (`slot-1` a `slot-4`) + sessão isolada para **Lives** (`Twitch` / `Kick`) salvas em `%APPDATA%\PokeIdleMulti\profiles\` (Windows) ou `~/.local/share/pokeidle-multideck/profiles/` (Linux).
-- **Inicialização sob demanda:** slots desligados consomem **0 MB de RAM**.
-- **Layouts flexíveis:** `1×1`, `1×2`, `2×1`, `2×2` e `1+3` (1 conta principal + 3 laterais estilo streamer).
-- **Controles individuais por conta:** Iniciar/Desligar, Reload, Mudo nativo, Zoom (`50%`–`150%`), **Eco RAM** (só no Windows), Apelido e Home.
-- **Reduzir animações** (ligado por padrão): pede ao jogo para dispensar animações decorativas. No Linux, deixa a tela bem mais fluida.
-- **Stand-by automático:** só a conta na tela é desenhada. As outras, e todas quando o app vai para a bandeja, continuam conectadas gastando o mínimo de processamento. No KDE com Wayland, minimizar não ativa o stand-by; use o `X`.
-- **Segundo plano & System Tray:** fechar no `X` minimiza para a bandeja mantendo os timers das contas em velocidade normal.
-- **Painel Unificado (somente leitura):** lê `XP/h`, `Lucro/h`, `Abates/h`, nível, hunt e suprimentos (Pokébolas/Poções/Revives) diretamente do HUD visível.
-- **Watchdog & Alertas (notificação do sistema + Discord Webhook):**
-  - Alerta em **"Conta aberta em outro lugar"** (nunca clica sozinho em *Jogar aqui*).
-  - Alerta em **"reconectando..."** / desconexão + **Auto-Reload seguro** opcional em abas travadas/brancas.
-  - Alerta de **Produção Parada** (X minutos sem ganho de XP) e **Suprimentos Baixos**.
-- **Modo Privacidade / Streamer:** oculta apelidos/nomes nas barras do app.
+Para Windows e Linux · Interface em português
+
+[Baixar](../../releases/latest) · [Como usar](#como-usar) · [Regras do jogo](#regras-do-jogo) · [Dúvidas](#dúvidas)
+
+[![Testes e pacotes](../../actions/workflows/testes-e-pacotes.yml/badge.svg?branch=main)](../../actions/workflows/testes-e-pacotes.yml)
+
+</div>
+
+![Quatro contas em grade, com o painel de XP, lucro e suprimentos ao lado](docs/imagens/painel.png)
+<p align="center"><sub>Interface do app com dados de exemplo.</sub></p>
+
+O pokeidle.io só rende enquanto a página está aberta. Com várias contas, isso costuma significar várias janelas do navegador ligadas o dia todo. O MultiDeck junta tudo em um app pequeno, mostra como cada conta está indo e avisa quando alguma para.
+
+> **Projeto de fã, independente.** Não tem vínculo com o pokeidle.io, a Nintendo, a Game Freak, a Creatures ou The Pokémon Company.
+
+## O que ele faz
+
+- **4 contas separadas.** Cada uma tem o próprio login, como se fossem quatro navegadores diferentes.
+- **5 formas de organizar a tela.** Uma conta, duas lado a lado, duas empilhadas, quatro em grade, ou uma grande com três ao lado.
+- **Painel único.** XP/h, lucro/h, abates/h, nível, hunt e suprimentos de todas as contas.
+- **Alertas** na área de trabalho e, se você quiser, no Discord.
+- **Stand-by automático.** Só as contas na tela são desenhadas. As outras continuam conectadas, gastando bem menos processador.
+- **Fica na bandeja.** Fechar no `X` esconde a janela, e as contas continuam.
+- **Controles por conta.** Som, zoom, recarregar, apelido e ligar ou desligar.
+- **Lives.** Twitch ou Kick em um painel lateral.
+- **Modo privacidade.** Esconde os nomes das contas na interface do app, útil para quem transmite.
+
+## Regras do jogo
+
+Resumo dos [termos do pokeidle.io](https://pokeidle.io/terms) consultados em 29/12/2026. Eles podem mudar, e o que vale é o texto oficial.
+
+| O que dizem os termos | Como o app se encaixa |
+|---|---|
+| Cada pessoa pode ter **até 4 contas**, somando todas as redes e aparelhos. Passar disso leva ao banimento de todas. | O app tem 4 espaços. Contas que você usa em outros lugares também entram no limite. |
+| Ferramentas que só consultam dados e capturam métricas são permitidas. | O painel apenas lê o texto que já aparece na tela. |
+| Nenhum programa de fora pode jogar, clicar ou negociar por você. | O app não clica nem joga. A única ação automática é recarregar uma página travada, e dá para desligar. |
+| É proibido jogar por VPN, VPS ou proxy. | O app usa a sua conexão normal e não oferece nada disso. |
+
+Você é responsável pelo uso das suas contas. O app não foi avaliado nem aprovado pela equipe do jogo.
 
 ## Instalar
-Baixe o arquivo do seu sistema na página de *Releases* do GitHub:
-- **Windows:** `-setup.exe`. Os logins e as configurações de versões anteriores são mantidos.
-- **Debian e Ubuntu:** `.deb`, com `sudo apt install ./arquivo.deb`.
-- **Fedora:** `.rpm`, com `sudo dnf install ./arquivo.rpm`.
 
-## Rodar a partir do código no Linux
-Precisa do WebKitGTK 2.42 ou mais novo.
+Baixe o arquivo do seu sistema na [última versão](../../releases/latest).
+
+### Windows
+
+Precisa de Windows 10 ou 11, de 64 bits.
+
+1. Baixe e abra o arquivo que termina em **`-setup.exe`**.
+2. Se aparecer "O Windows protegeu o computador", clique em **Mais informações** e em **Executar assim mesmo**. O aviso pode surgir porque o instalador ainda não tem assinatura digital.
+
+### Debian e Ubuntu
+
 ```bash
-sudo apt install rustup pkg-config build-essential libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
-rustup default stable
-cd src-tauri
-cargo run
+sudo apt install ./PokeIdle.MultiDeck_*_amd64.deb
 ```
-No GNOME sem extensão de bandeja, abra o app de novo pelo menu para trazer a janela de volta.
 
-## Rodar a partir do código no Windows
-```powershell
-cd src-tauri
-cargo run
-```
-Depois de compilado, `Abrir-PokeIdle-MultiDeck.bat` abre essa mesma cópia.
+### Fedora
 
-## Testes
 ```bash
-cd src-tauri && cargo test -p pokeidle-core   # regras: HUD, watchdog e medidor de RAM
-python3 tests/e2e/run.py                      # o app de verdade, com 4 contas (rode na raiz do projeto)
+sudo dnf install ./PokeIdle.MultiDeck-*.x86_64.rpm
 ```
-O segundo abre uma cópia de teste do app, com dados separados dos seus, e confere o início das contas, o stand-by, a bandeja, a leitura do HUD, os alertas e as configurações. O GitHub roda os dois no Windows e no Linux a cada envio.
 
-## Publicar uma versão
-1. Ajuste a versão em `src-tauri/tauri.conf.json` e `src-tauri/Cargo.toml` e descreva as mudanças em `CHANGELOG.md`.
-2. Envie para a `main` e espere os testes passarem.
-3. Crie a tag: `git tag v0.1.0 && git push origin v0.1.0`. O GitHub gera, instala, testa e publica os pacotes.
+Cada versão só é publicada depois de os pacotes serem instalados e abertos automaticamente no Windows, no Debian 12 e 13, no Ubuntu 22.04 e 24.04 e no Fedora.
+
+## Como usar
+
+1. Escolha uma conta na barra de cima e clique em **▶ Iniciar**.
+2. Entre na sua conta na própria página do jogo. O login fica salvo para as próximas vezes.
+3. Repita para as outras contas. Contas desligadas não gastam memória.
+4. Escolha a organização da tela: `1×1`, `1×2`, `2×1`, `2×2` ou `1+3`.
+5. Abra o **📊 Painel** para acompanhar todas de uma vez.
+6. Feche no `X` para deixar rodando na bandeja. Para encerrar de verdade, use **Sair completamente** no ícone da bandeja.
+
+> **Para gastar menos,** use `1×1` ou deixe o app na bandeja. Cada conta visível custa processador e placa de vídeo.
+
+### Alertas
+
+| Alerta | Quando aparece |
+|---|---|
+| Conta aberta em outro lugar | O jogo pausou a conta porque ela abriu em outro aparelho. O app só avisa. |
+| Conexão instável | A conta está reconectando ou com a tela vazia há 20 segundos. |
+| Página recarregada | A página ficou travada por 60 segundos e o app a recarregou. |
+| Produção parada | A conta está há 5 minutos sem ganhar XP. |
+| Suprimentos baixos | Menos de 5 poções, 10 Pokébolas ou 5 revives. |
+
+Os tempos e quantidades de produção parada e suprimentos podem ser mudados em **⚙️ Configurações**. Lá também dá para desligar o recarregamento automático e os avisos de conexão.
+
+![Tela de configurações, com opções de desempenho, alertas e Discord](docs/imagens/configuracoes.png)
+
+**Para receber no Discord:** no seu servidor, abra *Editar canal → Integrações → Webhooks*, crie um webhook, copie o endereço e cole nas configurações do app. O botão **Testar Webhook** envia uma mensagem de teste. Não divulgue esse endereço: quem o tiver consegue postar no seu canal.
+
+## Quanto ele pesa
+
+| | Conta na tela | Mesma conta, app na bandeja |
+|---|---|---|
+| **Processador** | cerca de 22% do total | cerca de 1,5% do total |
+| **Memória** | cerca de 600 MB | cerca de 600 MB |
+
+Medido com uma conta real em um notebook com Ryzen 5 3500U e Debian 13. O resultado muda conforme o computador e o que está acontecendo no jogo. Ainda não há medição com contas reais no Windows.
+
+A memória não cai muito no stand-by porque a página precisa continuar carregada para a conta não desconectar. Para 4 contas ligadas, a estimativa é de 2,5 a 3 GB.
+
+## Privacidade e segurança
+
+- **Sua senha não passa pelo app.** Você a digita na página do jogo, e o app não a lê nem guarda. O que fica salvo é a sessão, como em um navegador.
+- **Tudo fica no seu computador**, em uma pasta do seu usuário:
+  - Windows: `%APPDATA%\PokeIdleMulti`
+  - Linux: `~/.local/share/pokeidle-multideck`
+- **O app não coleta nem envia dados para o autor.** Ele abre o pokeidle.io, a Twitch ou o Kick quando você usa as lives, e o Discord quando você configura um webhook. Esses sites têm as próprias regras de privacidade.
+- **Não compartilhe essa pasta.** Ela contém as suas sessões e o webhook. Apagar a pasta remove os logins e as configurações.
+
+## Dúvidas
+
+<details>
+<summary><b>As contas continuam rendendo com o app na bandeja?</b></summary>
+
+Sim. A página continua aberta e conectada, só deixa de ser desenhada. Se o computador dormir ou desligar, elas param.
+</details>
+
+<details>
+<summary><b>O app joga por mim?</b></summary>
+
+Não. Quem caça sozinho é o próprio jogo, com as automações dele. O app só mantém as páginas abertas, mostra os números e avisa.
+</details>
+
+<details>
+<summary><b>Dá para usar mais de 4 contas?</b></summary>
+
+Não. O limite do app acompanha o limite por pessoa dos termos do jogo.
+</details>
+
+<details>
+<summary><b>Minimizei a janela e o processador continua alto. Por quê?</b></summary>
+
+No KDE com Wayland, o sistema não informa ao app que a janela foi minimizada. Feche no `X` para ir para a bandeja, que funciona em todos os casos.
+</details>
+
+<details>
+<summary><b>Fechei a janela e não vejo o ícone na bandeja.</b></summary>
+
+O GNOME não mostra ícones de bandeja sem uma extensão. Abra o app de novo pelo menu e a mesma janela volta.
+</details>
+
+<details>
+<summary><b>O jogo ficou com menos animações. É normal?</b></summary>
+
+Sim. A opção **Reduzir animações** vem ligada para deixar o jogo mais fluido. Você pode desligá-la nas configurações. No Windows, a mudança vale ao reabrir o app.
+</details>
+
+## Como funciona por dentro
+
+O app é feito em Rust com [Tauri](https://tauri.app/). Em vez de trazer um navegador inteiro junto, ele usa o que já existe no sistema: WebView2 no Windows e WebKitGTK no Linux. Por isso os instaladores têm entre 2 e 4 MB.
+
+A cada 10 segundos, ele lê o texto visível de cada conta e tira dali os números do painel e os alertas. Se o jogo mudar a tela, essa leitura pode precisar de ajuste.
+
+Quer rodar a partir do código, testar ou contribuir? Veja o [guia de desenvolvimento](CONTRIBUTING.md). As mudanças de cada versão estão no [histórico](CHANGELOG.md).
+
+## Problemas e sugestões
+
+Abra uma [issue](../../issues) com o seu sistema, a versão do app e o que aconteceu. Antes de enviar imagens, ligue o modo **👁️ Privacidade** e confira se nenhum nome ou webhook aparece. Esse modo não esconde o que está dentro da tela do jogo.
+
+## Licença
+
+Ainda não definida. Por enquanto, todos os direitos são reservados.
+
+Pokémon e os nomes relacionados são marcas dos seus respectivos donos.
