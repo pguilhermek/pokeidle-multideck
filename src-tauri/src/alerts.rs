@@ -49,32 +49,3 @@ pub async fn send_discord_webhook(url: &str, title: &str, description: &str, col
     }
     Ok(())
 }
-
-#[cfg(windows)]
-pub fn show_windows_toast(title: &str, body: &str) {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x08000000;
-
-    let safe_title = title.replace('\'', "''").replace('"', "");
-    let safe_body = body.replace('\'', "''").replace('"', "");
-
-    let script = format!(
-        "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null; \
-         $xml = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02); \
-         $nodes = $xml.GetElementsByTagName('text'); \
-         $nodes.Item(0).AppendChild($xml.CreateTextNode('{safe_title}')) > $null; \
-         $nodes.Item(1).AppendChild($xml.CreateTextNode('{safe_body}')) > $null; \
-         $toast = [Windows.UI.Notifications.ToastNotification]::new($xml); \
-         [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('PokeIdle MultiDeck').Show($toast)"
-    );
-
-    std::thread::spawn(move || {
-        let _ = std::process::Command::new("powershell")
-            .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &script])
-            .creation_flags(CREATE_NO_WINDOW)
-            .output();
-    });
-}
-
-#[cfg(not(windows))]
-pub fn show_windows_toast(_title: &str, _body: &str) {}

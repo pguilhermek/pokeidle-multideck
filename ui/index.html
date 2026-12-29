@@ -10,7 +10,7 @@
   <!-- TOP CHROME (74px total: 44px main bar + 30px focused slot bar) -->
   <header class="topbar">
     <div class="topbar-row main-row">
-      <div class="brand" title="PokeIdle MultiDeck — Gerenciador Leve (WebView2)">
+      <div class="brand" title="PokeIdle MultiDeck — Gerenciador Leve">
         <span class="brand-orb"></span>
         <span class="brand-name">PokeIdle <b>MultiDeck</b></span>
       </div>
@@ -59,7 +59,7 @@
           <button class="mini-btn" id="btnZoomIn" title="Aumentar zoom">+</button>
           <button class="mini-btn" id="btnZoomReset" title="Resetar zoom">1:1</button>
         </div>
-        <button class="mini-btn" id="btnEcoSlot" title="Modo Baixa Memória (WebView2 Low Memory Target)">🍃 Eco RAM</button>
+        <button class="mini-btn" id="btnEcoSlot" title="Modo Baixa Memória">🍃 Eco RAM</button>
         <button class="mini-btn" id="btnRenameSlot" title="Definir apelido do slot">✏️ Apelido</button>
         <button class="mini-btn" id="btnHomeSlot" title="Voltar para https://pokeidle.io/">🏠 Home</button>
       </div>
@@ -114,7 +114,7 @@
       </div>
     </aside>
 
-    <!-- DOCKED RIGHT DRAWER: LIVES (Twitch / Kick) — Header sits in shell; native WebView2 renders below it -->
+    <!-- DOCKED RIGHT DRAWER: LIVES (Twitch / Kick) — Header sits in shell; native webview renders below it -->
     <aside class="side-drawer lives-drawer hidden" id="drawerLives">
       <div class="lives-chrome">
         <div class="lives-top">
@@ -158,8 +158,8 @@
               <span>Minimizar para a bandeja (System Tray) ao fechar a janela</span>
               <input type="checkbox" id="cfgMinimizeToTray" />
             </label>
-            <label class="toggle-row">
-              <span>Ativar Modo Baixa Memória (WebView2 Low Memory) por padrão</span>
+            <label class="toggle-row" id="rowLowMemory">
+              <span>Ativar Modo Baixa Memória por padrão</span>
               <input type="checkbox" id="cfgLowMemoryDefault" />
             </label>
             <label class="toggle-row">
@@ -187,7 +187,7 @@
               <input type="checkbox" id="cfgAutoReloadStuck" />
             </label>
             <label class="toggle-row">
-              <span>Notificações no Windows (Toast)</span>
+              <span>Notificações na área de trabalho</span>
               <input type="checkbox" id="cfgDesktopNotif" />
             </label>
             <label class="field-row">
@@ -228,8 +228,8 @@
   <!-- BOTTOM STATUS BAR (26px) -->
   <footer class="statusbar">
     <div class="status-left">
-      <span class="sys-pill" id="sysRamFree" title="Memória RAM livre no Windows">💾 RAM Livre: -- GB</span>
-      <span class="sys-pill" id="sysRamApp" title="Uso de RAM estimado do processo principal">⚡ Host: -- MB</span>
+      <span class="sys-pill" id="sysRamFree" title="Memória RAM livre no computador">💾 RAM Livre: -- GB</span>
+      <span class="sys-pill" id="sysRamApp" title="RAM usada pelo app, somando todas as contas abertas">⚡ App: -- MB</span>
     </div>
     <div class="status-center">
       <span id="barTotalXp">XP/h: 0</span>

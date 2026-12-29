@@ -261,7 +261,7 @@ function renderDrawersAndButtons() {
 
 function renderSystemBar() {
   $("sysRamFree").textContent = `💾 RAM Livre: ${state.system.ramFreeGb.toFixed(2)} / ${state.system.ramTotalGb.toFixed(1)} GB`;
-  $("sysRamApp").textContent = `⚡ Host: ${state.system.appRamMb.toFixed(0)} MB`;
+  $("sysRamApp").textContent = `⚡ App: ${state.system.appRamMb.toFixed(0)} MB`;
 }
 
 function renderAll() {
@@ -555,6 +555,10 @@ function wireEvents() {
 async function init() {
   wireEvents();
   await loadSettingsForm();
+  if (!(await invoke("has_eco_mode"))) {
+    $("btnEcoSlot").style.display = "none";
+    $("rowLowMemory").style.display = "none";
+  }
 
   await listen("slot-telemetry", ({ payload }) => {
     const s = state.slots[payload.slot_id - 1];

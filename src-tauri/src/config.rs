@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
@@ -65,13 +65,19 @@ impl Default for LayoutRequest {
 }
 
 pub fn app_data_root() -> PathBuf {
-    let base = std::env::var("APPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| std::env::temp_dir());
-    // Nome antigo mantido de propósito: trocar perderia os logins e a configuração já salvos.
-    let dir = base.join("PokeIdleMulti");
-    let _ = fs::create_dir_all(&dir);
+    let dir = crate::platform::data_root();
+    let _ = create_private_dir(&dir);
     dir
+}
+
+/// A pasta guarda os logins e o webhook do Discord: no Linux, só o dono pode abrir.
+/// No Windows, `%APPDATA%` já é restrito ao usuário.
+fn create_private_dir(dir: &Path) -> std::io::Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(dir)
 }
 
 pub fn profile_dir(name: &str) -> PathBuf {

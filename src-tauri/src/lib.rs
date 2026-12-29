@@ -1,8 +1,8 @@
 mod alerts;
 mod config;
-mod sysmem;
+mod platform;
 
-use alerts::{send_discord_webhook, show_windows_toast, AlertEvent};
+use alerts::{send_discord_webhook, AlertEvent};
 use config::{load_config, profile_dir, save_config as persist_config, AppConfig, LayoutRequest};
 use pokeidle_core::parser::{parse_hud_snapshot, SlotTelemetry};
 use pokeidle_core::watchdog::{Decision, WatchdogSettings, WatchdogSlot};
@@ -14,7 +14,7 @@ use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::webview::WebviewBuilder;
 use tauri::{
-    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, State, Url, Webview, WebviewUrl,
+    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, State, Url, WebviewUrl,
     WindowBuilder, WindowEvent,
 };
 
@@ -39,99 +39,31 @@ fn slot_label(slot_id: u8) -> String {
     format!("slot-{slot_id}")
 }
 
-#[cfg(windows)]
-fn apply_webview_mute(wv: &Webview, muted: bool) {
-    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_8;
-    use windows::core::Interface;
-
-    let _ = wv.with_webview(move |pw| unsafe {
-        if let Ok(core) = pw.controller().CoreWebView2() {
-            if let Ok(core8) = core.cast::<ICoreWebView2_8>() {
-                let _ = core8.SetIsMuted(muted);
-            }
-        }
-    });
-}
-
-#[cfg(not(windows))]
-fn apply_webview_mute(_wv: &Webview, _muted: bool) {}
-
-#[cfg(windows)]
-fn apply_webview_low_memory(wv: &Webview, low: bool) {
-    use webview2_com::Microsoft::Web::WebView2::Win32::{
-        ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
-        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
-    };
-    use windows::core::Interface;
-
-    let _ = wv.with_webview(move |pw| unsafe {
-        if let Ok(core) = pw.controller().CoreWebView2() {
-            if let Ok(core19) = core.cast::<ICoreWebView2_19>() {
-                let level = if low {
-                    COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
-                } else {
-                    COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
-                };
-                let _ = core19.SetMemoryUsageTargetLevel(level);
-            }
-        }
-    });
-}
-
-#[cfg(not(windows))]
-fn apply_webview_low_memory(_wv: &Webview, _low: bool) {}
-
 #[derive(Deserialize)]
 struct RawDomSnapshot {
     title: String,
     body: String,
 }
 
-/// Strictly read-only HUD text snapshot (never mutates DOM or dispatches inputs)
-#[cfg(windows)]
+/// Lê o texto da página, sem alterar nada nela, e passa pelo parser e pelo watchdog.
 fn read_slot_snapshot(app: AppHandle, state: Arc<SharedState>, slot_id: u8) {
-    use webview2_com::ExecuteScriptCompletedHandler;
-    use windows::core::{HSTRING, PCWSTR};
-
     let Some(wv) = app.get_webview(&slot_label(slot_id)) else {
         return;
     };
-
-    let script = r#"(() => JSON.stringify({
-        title: document.title || "",
-        body: document.body ? (document.body.innerText || "").slice(0, 6000) : ""
-    }))()"#;
-
-    let app_cb = app.clone();
-    let state_cb = state.clone();
-    let _ = wv.with_webview(move |pw| unsafe {
-        if let Ok(core) = pw.controller().CoreWebView2() {
-            let hscript = HSTRING::from(script);
-            let handler = ExecuteScriptCompletedHandler::create(Box::new(move |err, result_json| {
-                if err.is_ok() {
-                    if let Ok(inner_json) = serde_json::from_str::<String>(&result_json) {
-                        if let Ok(snap) = serde_json::from_str::<RawDomSnapshot>(&inner_json) {
-                            let telemetry = parse_hud_snapshot(slot_id, &snap.title, &snap.body);
-                            process_telemetry(&app_cb, &state_cb, telemetry);
-                        }
-                    }
-                }
-                Ok(())
-            }));
-            let _ = core.ExecuteScript(PCWSTR(hscript.as_ptr()), &handler);
+    platform::read_page_text(&wv, move |json| {
+        if let Ok(snap) = serde_json::from_str::<RawDomSnapshot>(&json) {
+            let telemetry = parse_hud_snapshot(slot_id, &snap.title, &snap.body);
+            process_telemetry(&app, &state, telemetry);
         }
     });
 }
-
-#[cfg(not(windows))]
-fn read_slot_snapshot(_app: AppHandle, _state: Arc<SharedState>, _slot_id: u8) {}
 
 fn emit_alert(app: &AppHandle, cfg: &AppConfig, slot_id: u8, level: &str, title: &str, msg: &str) {
     let ev = AlertEvent::now(slot_id, level, msg);
     let _ = app.emit_to("shell", "slot-alert", &ev);
 
     if cfg.desktop_notifications {
-        show_windows_toast(title, msg);
+        platform::notify(title, msg);
     }
 
     if !cfg.discord_webhook_url.trim().is_empty() {
@@ -338,6 +270,12 @@ fn get_config(state: State<'_, Arc<SharedState>>) -> AppConfig {
     state.config.lock().unwrap().clone()
 }
 
+/// Diz à interface quais controles funcionam neste sistema.
+#[tauri::command]
+fn has_eco_mode() -> bool {
+    platform::HAS_ECO
+}
+
 #[tauri::command]
 fn save_config(state: State<'_, Arc<SharedState>>, config: AppConfig) -> Result<(), String> {
     persist_config(&config)?;
@@ -378,11 +316,12 @@ async fn start_slot(app: AppHandle, state: State<'_, Arc<SharedState>>, slot_id:
         )
         .map_err(|e| e.to_string())?;
 
+    platform::keep_running_when_hidden(&wv);
     if cfg.start_muted {
-        apply_webview_mute(&wv, true);
+        platform::set_mute(&wv, true);
     }
     if cfg.low_memory_default {
-        apply_webview_low_memory(&wv, true);
+        platform::set_low_memory(&wv, true);
     }
 
     state.active_slots.lock().unwrap()[(slot_id - 1) as usize] = true;
@@ -427,7 +366,7 @@ fn navigate_slot(app: AppHandle, slot_id: u8, url: String) -> Result<(), String>
 #[tauri::command]
 fn set_slot_mute(app: AppHandle, slot_id: u8, muted: bool) {
     if let Some(wv) = app.get_webview(&slot_label(slot_id)) {
-        apply_webview_mute(&wv, muted);
+        platform::set_mute(&wv, muted);
     }
 }
 
@@ -442,7 +381,7 @@ fn set_slot_zoom(app: AppHandle, slot_id: u8, zoom: f64) -> Result<(), String> {
 #[tauri::command]
 fn set_slot_eco(app: AppHandle, slot_id: u8, low_memory: bool) {
     if let Some(wv) = app.get_webview(&slot_label(slot_id)) {
-        apply_webview_low_memory(&wv, low_memory);
+        platform::set_low_memory(&wv, low_memory);
     }
 }
 
@@ -458,7 +397,7 @@ async fn open_lives(
     let _ops = state.webview_ops.lock().unwrap();
     if let Some(wv) = app.get_webview("lives") {
         wv.navigate(parsed).map_err(|e| e.to_string())?;
-        apply_webview_mute(&wv, muted);
+        platform::set_mute(&wv, muted);
         return Ok(());
     }
     let win = app.get_window("main").ok_or("Janela principal não encontrada")?;
@@ -471,8 +410,8 @@ async fn open_lives(
         )
         .map_err(|e| e.to_string())?;
 
-    apply_webview_mute(&wv, muted);
-    apply_webview_low_memory(&wv, true);
+    platform::set_mute(&wv, muted);
+    platform::set_low_memory(&wv, true);
 
     let layout = state.layout.lock().unwrap().clone();
     apply_layout_internal(&app, &layout);
@@ -482,7 +421,7 @@ async fn open_lives(
 #[tauri::command]
 fn set_lives_mute(app: AppHandle, muted: bool) {
     if let Some(wv) = app.get_webview("lives") {
-        apply_webview_mute(&wv, muted);
+        platform::set_mute(&wv, muted);
     }
 }
 
@@ -517,20 +456,13 @@ async fn test_webhook(url: String) -> Result<(), String> {
 #[tauri::command]
 fn poll_now(app: AppHandle, state: State<'_, Arc<SharedState>>) {
     poll_active_slots(&app, state.inner());
-    let stats = sysmem::read_system_stats();
+    let stats = platform::read_system_stats();
     let _ = app.emit_to("shell", "system-stats", &stats);
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    // Keep background / hidden / tray webviews running idle timers without Chromium throttling,
-    // while capping V8 heap cleanly for 8 GB (6.95 GB usable) RAM machines.
-    if std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").is_err() {
-        std::env::set_var(
-            "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
-            "--disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows --js-flags=--max-old-space-size=384",
-        );
-    }
+    platform::init();
 
     let shared = Arc::new(SharedState {
         config: Mutex::new(load_config()),
@@ -552,6 +484,7 @@ pub fn run() {
         .manage(shared)
         .invoke_handler(tauri::generate_handler![
             get_config,
+            has_eco_mode,
             save_config,
             update_layout,
             start_slot,
@@ -663,7 +596,7 @@ pub fn run() {
                 let poll_secs = state_bg.config.lock().unwrap().poll_seconds.clamp(5, 60);
                 std::thread::sleep(Duration::from_secs(poll_secs));
 
-                let stats = sysmem::read_system_stats();
+                let stats = platform::read_system_stats();
                 let _ = handle_bg.emit_to("shell", "system-stats", &stats);
 
                 poll_active_slots(&handle_bg, &state_bg);

@@ -1,0 +1,130 @@
+use super::{SystemStats, PAGE_TEXT_SCRIPT};
+use gtk::glib::object::ObjectType;
+use gtk::glib::{markup_escape_text, Variant};
+use gtk::{gio, glib};
+use pokeidle_core::process::{kb_field, linux_data_root, ppid_from_stat, tree_of};
+use std::collections::HashMap;
+use std::ffi::CStr;
+use std::fs;
+use std::path::PathBuf;
+use tauri::Webview;
+use webkit2gtk::WebViewExt;
+
+/// O WebKitGTK não tem um modo de baixa memória que ligue e desligue por tela.
+pub const HAS_ECO: bool = false;
+
+pub fn init() {}
+
+pub fn data_root() -> PathBuf {
+    let xdg = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from);
+    linux_data_root(xdg, std::env::home_dir()).unwrap_or_else(|| std::env::temp_dir().join("pokeidle-multideck"))
+}
+
+/// O WebKit deixa os timers de páginas escondidas mais lentos, e a conta renderia menos
+/// em segundo plano. Desliga isso só nesta tela.
+pub fn keep_running_when_hidden(wv: &Webview) {
+    let _ = wv.with_webview(|pw| {
+        let Some(settings) = WebViewExt::settings(&pw.inner()) else {
+            return;
+        };
+        // SAFETY: roda na thread do GTK; a lista é liberada no fim e os itens só são usados antes disso.
+        unsafe {
+            let list = webkit2gtk_sys::webkit_settings_get_all_features();
+            for i in 0..webkit2gtk_sys::webkit_feature_list_get_length(list) {
+                let feature = webkit2gtk_sys::webkit_feature_list_get(list, i);
+                let id = CStr::from_ptr(webkit2gtk_sys::webkit_feature_get_identifier(feature));
+                if id.to_bytes().starts_with(b"HiddenPageDOMTimerThrottling") {
+                    webkit2gtk_sys::webkit_settings_set_feature_enabled(settings.as_ptr(), feature, glib::ffi::GFALSE);
+                }
+            }
+            webkit2gtk_sys::webkit_feature_list_unref(list);
+        }
+    });
+}
+
+pub fn set_mute(wv: &Webview, muted: bool) {
+    let _ = wv.with_webview(move |pw| pw.inner().set_is_muted(muted));
+}
+
+pub fn set_low_memory(_wv: &Webview, _low: bool) {}
+
+/// Entrega o JSON de `PAGE_TEXT_SCRIPT`. Se a página travou, `done` nunca é chamado.
+pub fn read_page_text(wv: &Webview, done: impl FnOnce(String) + Send + 'static) {
+    let _ = wv.with_webview(move |pw| {
+        pw.inner()
+            .evaluate_javascript(PAGE_TEXT_SCRIPT, None, None, gio::Cancellable::NONE, move |result| {
+                if let Ok(value) = result {
+                    done(value.to_string());
+                }
+            });
+    });
+}
+
+fn send_notification(title: &str, body: &str) -> Result<(), glib::Error> {
+    let args = glib::Variant::from((
+        "PokeIdle MultiDeck",
+        0u32,
+        "",
+        title,
+        // O corpo aceita marcação HTML, e o texto pode trazer nomes vindos do jogo.
+        markup_escape_text(body).as_str(),
+        Vec::<String>::new(),
+        HashMap::<String, Variant>::new(),
+        -1i32,
+    ));
+    gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE)?.call_sync(
+        Some("org.freedesktop.Notifications"),
+        "/org/freedesktop/Notifications",
+        "org.freedesktop.Notifications",
+        "Notify",
+        Some(&args),
+        None,
+        gio::DBusCallFlags::NONE,
+        5000,
+        gio::Cancellable::NONE,
+    )?;
+    Ok(())
+}
+
+pub fn notify(title: &str, body: &str) {
+    let (title, body) = (title.to_string(), body.to_string());
+    std::thread::spawn(move || {
+        if let Err(e) = send_notification(&title, &body) {
+            eprintln!("Não foi possível mostrar a notificação: {e}");
+        }
+    });
+}
+
+fn parent_pids() -> HashMap<u32, u32> {
+    let Ok(entries) = fs::read_dir("/proc") else {
+        return HashMap::new();
+    };
+    entries
+        .flatten()
+        .filter_map(|e| {
+            let pid = e.file_name().to_str()?.parse().ok()?;
+            let stat = fs::read_to_string(e.path().join("stat")).ok()?;
+            Some((pid, ppid_from_stat(&stat)?))
+        })
+        .collect()
+}
+
+/// PSS divide a memória compartilhada entre quem a usa, então a soma não conta nada em dobro.
+fn pss_kb(pid: u32) -> u64 {
+    fs::read_to_string(format!("/proc/{pid}/smaps_rollup"))
+        .ok()
+        .and_then(|s| kb_field(&s, "Pss"))
+        .unwrap_or(0)
+}
+
+pub fn read_system_stats() -> SystemStats {
+    const GB_IN_KB: f64 = 1024.0 * 1024.0;
+    let meminfo = fs::read_to_string("/proc/meminfo").unwrap_or_default();
+    let field = |name| kb_field(&meminfo, name).unwrap_or(0) as f64 / GB_IN_KB;
+    let app_kb: u64 = tree_of(&parent_pids(), std::process::id()).into_iter().map(pss_kb).sum();
+    SystemStats {
+        ram_free_gb: field("MemAvailable"),
+        ram_total_gb: field("MemTotal"),
+        app_ram_mb: app_kb as f64 / 1024.0,
+    }
+}

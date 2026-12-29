@@ -2310,12 +2310,15 @@ name = "pokeidle-multideck"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "gtk",
  "pokeidle-core",
  "reqwest 0.12.28",
  "serde",
  "serde_json",
  "tauri",
  "tauri-build",
+ "webkit2gtk",
+ "webkit2gtk-sys",
  "webview2-com",
  "windows",
 ]
