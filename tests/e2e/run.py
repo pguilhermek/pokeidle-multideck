@@ -214,7 +214,21 @@ def confere(d):
     return falhas
 
 
+def tela_bloqueada():
+    """No Wayland, com a tela bloqueada, nenhum programa desenha e o teste reprovaria à toa."""
+    if WINDOWS or os.environ.get("GDK_BACKEND") == "x11" or not os.environ.get("WAYLAND_DISPLAY"):
+        return False
+    alvo = ["--dest", "org.freedesktop.ScreenSaver", "--object-path", "/ScreenSaver", "--method", "org.freedesktop.ScreenSaver.GetActive"]
+    try:
+        r = subprocess.run(["gdbus", "call", "--session", *alvo], capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return "true" in r.stdout
+
+
 if __name__ == "__main__":
+    if tela_bloqueada():
+        sys.exit("NÃO TESTADO: a tela está bloqueada. Desbloqueie e rode de novo.")
     if "--rapido" not in sys.argv:
         compila()
     resultado = roda()

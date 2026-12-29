@@ -26,7 +26,7 @@ Baixe o arquivo do seu sistema na página de *Releases* do GitHub:
 ## Rodar a partir do código no Linux
 Precisa do WebKitGTK 2.42 ou mais novo.
 ```bash
-sudo apt install rustup pkg-config build-essential libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev
+sudo apt install rustup pkg-config build-essential libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
 rustup default stable
 cd src-tauri
 cargo run

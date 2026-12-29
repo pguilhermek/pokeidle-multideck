@@ -21,16 +21,18 @@ tauri = { version = "2", features = ["unstable", "tray-icon", "image-png"] }
 tauri-plugin-single-instance = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-reqwest = { version = "0.12", default-features = false, features = ["json", "native-tls"] }
 chrono = { version = "0.4", features = ["serde"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+# HTTPS embutido: cada distro traz uma versão diferente do OpenSSL e o app não abriria em todas.
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 gtk = "0.19"
 webkit2gtk = { version = "3", features = ["v2_40"] }
 # v2_42: funções que mantêm as contas em velocidade normal quando escondidas
 webkit2gtk-sys = { version = "3", features = ["v2_42"] }
 
 [target.'cfg(windows)'.dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["json", "native-tls"] }
 webview2-com = "0.39.1"
 windows = { version = "0.62.2", features = [
   "Win32_Foundation",

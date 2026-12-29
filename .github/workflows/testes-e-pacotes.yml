@@ -20,7 +20,7 @@ env:
   PYTHONUTF8: "1"
   PYTHONUNBUFFERED: "1"
   # Ubuntu 22.04 de propósito: um programa compilado nele abre também nas distros mais novas.
-  PACOTES_LINUX: libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev gstreamer1.0-plugins-good xvfb openbox dbus-x11 rpm
+  PACOTES_LINUX: libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev gstreamer1.0-plugins-good xvfb openbox dbus-x11 rpm
 
 jobs:
   testes:
