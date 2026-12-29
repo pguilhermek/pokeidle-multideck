@@ -31,8 +31,6 @@ struct SharedState {
     watchdog: Mutex<[WatchdogSlot; 4]>,
     quitting: Mutex<bool>,
     in_tray: Mutex<bool>,
-    /// A janela está aberta, mas não aparece (minimizada, no Linux).
-    not_shown: Mutex<bool>,
     /// Preferência "Eco RAM" de cada conta, aplicada quando ela está na tela.
     eco: Mutex<[bool; 4]>,
     /// Último estado aplicado a cada conta: na tela ou em stand-by.
@@ -196,9 +194,8 @@ fn apply_layout_internal(app: &AppHandle, req: &LayoutRequest) {
     let Some(win) = app.get_window("main") else {
         return;
     };
-    let state = app.state::<Arc<SharedState>>();
-    let hidden = *state.in_tray.lock().unwrap() || *state.not_shown.lock().unwrap();
-    if hidden || platform::is_minimized(&win) {
+    let in_tray = *app.state::<Arc<SharedState>>().in_tray.lock().unwrap();
+    if in_tray || platform::is_minimized(&win) {
         for slot_id in 1..=4u8 {
             set_slot_on_screen(app, slot_id, false);
         }
@@ -533,7 +530,6 @@ pub fn run() {
         ]),
         quitting: Mutex::new(false),
         in_tray: Mutex::new(false),
-        not_shown: Mutex::new(false),
         eco: Mutex::new([false; 4]),
         on_screen: Mutex::new([None; 4]),
         webview_ops: Mutex::new(()),
@@ -604,14 +600,6 @@ pub fn run() {
                     }
                 }
                 _ => {}
-            });
-
-            let handle_shown = app.handle().clone();
-            let state_shown = shared_setup.clone();
-            platform::watch_window_shown(&main_win, move |shown| {
-                *state_shown.not_shown.lock().unwrap() = !shown;
-                let req = state_shown.layout.lock().unwrap().clone();
-                apply_layout_internal(&handle_shown, &req);
             });
 
             // Build native System Tray

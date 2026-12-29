@@ -58,9 +58,6 @@ pub fn is_minimized(win: &Window) -> bool {
     win.is_minimized().unwrap_or(false)
 }
 
-/// No Windows o evento de redimensionar já avisa que a janela foi minimizada.
-pub fn watch_window_shown(_win: &Window, _on_change: impl Fn(bool) + 'static) {}
-
 pub fn set_mute(wv: &Webview, muted: bool) {
     let _ = wv.with_webview(move |pw| unsafe {
         if let Ok(core) = pw.controller().CoreWebView2() {

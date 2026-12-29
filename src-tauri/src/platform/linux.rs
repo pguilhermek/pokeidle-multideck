@@ -2,16 +2,13 @@ use super::{Features, SystemStats, PAGE_TEXT_SCRIPT};
 use crate::config::AppConfig;
 use gtk::glib::object::ObjectType;
 use gtk::glib::{markup_escape_text, Variant};
-use gtk::prelude::{GtkSettingsExt, WidgetExt, WidgetExtManual};
+use gtk::prelude::GtkSettingsExt;
 use gtk::{gio, glib};
 use pokeidle_core::process::{kb_field, linux_data_root, ppid_from_stat, tree_of};
-use std::cell::Cell;
 use std::collections::HashMap;
 use std::ffi::CStr;
 use std::fs;
 use std::path::PathBuf;
-use std::rc::Rc;
-use std::time::Duration;
 use tauri::{Webview, Window};
 use webkit2gtk::WebViewExt;
 
@@ -86,49 +83,10 @@ pub fn keep_running_when_hidden(wv: &Webview) {
     });
 }
 
-/// Quem descobre isso no Linux é `watch_window_shown`.
+/// No X11 o próprio WebKit para de desenhar com a janela minimizada. O KDE no Wayland não informa
+/// isso a ninguém, então nele só a bandeja põe as contas em stand-by.
 pub fn is_minimized(_win: &Window) -> bool {
     false
-}
-
-/// Avisa quando a janela deixa de aparecer (minimizada, por exemplo) e quando volta.
-/// Sem isso o WebKit segue desenhando à toa. A pista é que o sistema para de pedir quadros à
-/// janela: um quadro pedido aqui fica sem resposta até ela reaparecer.
-/// Testado no X11. O KDE no Wayland (KWin 6.3) continua pedindo quadros à janela minimizada,
-/// então nele só a bandeja põe as contas em stand-by. Só pode rodar na thread da janela.
-pub fn watch_window_shown(win: &Window, on_change: impl Fn(bool) + 'static) {
-    const CHECK_EVERY: Duration = Duration::from_secs(2);
-    // Duas checagens seguidas sem resposta, para um engasgo do app não contar como minimizado.
-    const MISSES_TO_HIDE: u32 = 2;
-
-    let Ok(window) = win.gtk_window() else {
-        return;
-    };
-    let on_change = Rc::new(on_change);
-    let waiting = Rc::new(Cell::new(false));
-    let misses = Rc::new(Cell::new(0));
-    glib::timeout_add_local(CHECK_EVERY, move || {
-        if !window.is_visible() {
-            // Na bandeja: já é tratado por quem escondeu a janela.
-            misses.set(0);
-        } else if waiting.get() {
-            misses.set(misses.get() + 1);
-            if misses.get() == MISSES_TO_HIDE {
-                on_change(false);
-            }
-        } else {
-            waiting.set(true);
-            let (on_change, waiting, misses) = (on_change.clone(), waiting.clone(), misses.clone());
-            window.add_tick_callback(move |_, _| {
-                waiting.set(false);
-                if misses.replace(0) >= MISSES_TO_HIDE {
-                    on_change(true);
-                }
-                glib::ControlFlow::Break
-            });
-        }
-        glib::ControlFlow::Continue
-    });
 }
 
 pub fn set_mute(wv: &Webview, muted: bool) {
