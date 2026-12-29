@@ -358,6 +358,7 @@ async fn start_slot(app: AppHandle, state: State<'_, Arc<SharedState>>, slot_id:
         .add_child(
             WebviewBuilder::new(&label, WebviewUrl::External(url))
                 .data_directory(profile_dir(&label))
+                .additional_browser_args(platform::browser_args())
                 .zoom_hotkeys_enabled(true),
             LogicalPosition::new(GAP, TOP_BAR_H + GAP),
             LogicalSize::new(800.0, 500.0),
@@ -457,7 +458,8 @@ async fn open_lives(
     let wv = win
         .add_child(
             WebviewBuilder::new("lives", WebviewUrl::External(parsed))
-                .data_directory(profile_dir("lives")),
+                .data_directory(profile_dir("lives"))
+                .additional_browser_args(platform::browser_args()),
             LogicalPosition::new(800.0, TOP_BAR_H + LIVES_CHROME_H),
             LogicalSize::new(DRAWER_W, 500.0),
         )
@@ -573,7 +575,8 @@ pub fn run() {
 
             let _shell = main_win.add_child(
                 WebviewBuilder::new("shell", WebviewUrl::App("index.html".into()))
-                    .data_directory(profile_dir("shell")),
+                    .data_directory(profile_dir("shell"))
+                    .additional_browser_args(platform::browser_args()),
                 LogicalPosition::new(0.0, 0.0),
                 LogicalSize::new(1280.0, 760.0),
             )?;

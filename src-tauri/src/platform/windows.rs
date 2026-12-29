@@ -3,6 +3,7 @@ use crate::config::AppConfig;
 use pokeidle_core::process::tree_of;
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::OnceLock;
 use tauri::{Webview, Window};
 use webview2_com::ExecuteScriptCompletedHandler;
 use webview2_com::Microsoft::Web::WebView2::Win32::{
@@ -24,19 +25,30 @@ pub const FEATURES: Features = Features {
     reduce_animations_on_restart: true,
 };
 
-/// Precisa rodar antes de qualquer janela. Mantém os timers das contas escondidas em
-/// velocidade normal e limita a memória do V8 para PCs com 8 GB.
+static BROWSER_ARGS: OnceLock<String> = OnceLock::new();
+
+/// Precisa rodar antes de qualquer janela. As opções ficam fixas até o app fechar, porque o
+/// WebView2 recusa abrir a mesma conta com opções diferentes.
 pub fn init(config: &AppConfig) {
-    const VAR: &str = "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS";
-    if std::env::var(VAR).is_err() {
-        let mut args = String::from(
-            "--disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows --js-flags=--max-old-space-size=384",
-        );
-        if config.reduce_animations {
-            args.push_str(" --force-prefers-reduced-motion");
-        }
-        std::env::set_var(VAR, args);
+    let mut args = String::from(
+        // As duas primeiras são as que o Tauri usa por padrão e que se perdem ao informar outras.
+        "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
+         --autoplay-policy=no-user-gesture-required \
+         --disable-background-timer-throttling \
+         --disable-renderer-backgrounding \
+         --disable-backgrounding-occluded-windows \
+         --js-flags=--max-old-space-size=384",
+    );
+    if config.reduce_animations {
+        args.push_str(" --force-prefers-reduced-motion");
     }
+    let _ = BROWSER_ARGS.set(args);
+}
+
+/// Mantém os timers das contas escondidas em velocidade normal e limita a memória do JavaScript.
+/// Vai em cada tela porque a variável WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS nem sempre é aceita.
+pub fn browser_args() -> &'static str {
+    BROWSER_ARGS.get().map(String::as_str).unwrap_or_default()
 }
 
 /// O nome antigo é mantido de propósito: trocar perderia os logins e a configuração já salvos.

@@ -25,6 +25,11 @@ pub fn init(_config: &AppConfig) {
     std::env::set_var(VAR, ranks.collect::<Vec<_>>().join(","));
 }
 
+/// O WebKitGTK não tem opções de abertura; o equivalente é feito em `keep_running_when_hidden`.
+pub fn browser_args() -> &'static str {
+    ""
+}
+
 /// Os vídeos da página inicial do pokeidle.io são VP9 com transparência, e o decodificador
 /// desse formato no GStreamer (visto no 1.26.2 com placa AMD) derruba a página inteira.
 /// Sem ele, o vídeo toca pelo decodificador comum, só que sem transparência.

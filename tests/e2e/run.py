@@ -41,7 +41,7 @@ class Pagina(http.server.BaseHTTPRequestHandler):
         corpo = (AQUI / "pagina.html").read_bytes()
         if url.path == "/sinal":
             q = {k: v[0] for k, v in parse_qs(url.query).items()}
-            sinais.append((time.time() * 1000, q["conta"], int(q["quadros"]), int(q["batidas"]), q["estado"], q["reduz"]))
+            sinais.append((time.time() * 1000, q["conta"], int(q["quadros"]), int(q["batidas"]), q["estado"], q["reduz"], int(q["limite"])))
             corpo = b"conflito" if conflito.is_set() and q["conta"] == "2" else b"ok"
         try:
             self.send_response(200)
@@ -64,7 +64,8 @@ def compila():
     (ui / "index.html").write_text(html.replace(alvo, alvo + '<script src="roteiro.js"></script>'), "utf-8")
     config = {
         "identifier": "io.pokeidle.multideck.e2e",
-        "build": {"frontendDist": str(ui)},
+        # Relativo de propósito: o Tauri confunde "D:\\..." com um endereço de internet.
+        "build": {"frontendDist": ui.relative_to(TAURI).as_posix()},
         "app": {"security": {"capabilities": ["default", {
             "identifier": "e2e", "windows": ["main"], "webviews": ["shell"],
             "permissions": ["core:window:allow-close", "core:window:allow-minimize", "core:window:allow-unminimize"],
@@ -205,6 +206,9 @@ def confere(d):
     ok("alerta de conta aberta em outro lugar", any(a["conta"] == 2 and a["nivel"] == "err" for a in alertas))
     ok("nenhum alerta falso nas outras contas", all(a["conta"] == 2 for a in alertas), "" if all(a["conta"] == 2 for a in alertas) else alertas)
     ok("páginas recebem 'reduzir movimento'", bool(sinais) and sinais[-1][5] == "true")
+    if WINDOWS:
+        limite = sinais[-1][6] / 2**20 if sinais else 0
+        ok("memória do JavaScript limitada", 0 < limite < 700, f"{limite:.0f} MB")
     s = d.get("sistema") or {}
     ok("medidor de RAM soma as contas", s.get("ramTotalGb", 0) > 0 and s.get("appRamMb", 0) > 150, f"{s.get('appRamMb', 0):.0f} MB com 3 contas")
     return falhas

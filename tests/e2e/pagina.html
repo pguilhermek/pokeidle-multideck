@@ -35,7 +35,8 @@ Revives</pre>
   setInterval(() => batidas++, 100);
   setInterval(async () => {
     const reduz = matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const r = await fetch(`/sinal?conta=${conta}&quadros=${quadros}&batidas=${batidas}&estado=${document.visibilityState}&reduz=${reduz}`);
+    const limite = performance.memory?.jsHeapSizeLimit ?? 0;
+    const r = await fetch(`/sinal?conta=${conta}&quadros=${quadros}&batidas=${batidas}&estado=${document.visibilityState}&reduz=${reduz}&limite=${limite}`);
     if ((await r.text()) === "conflito" && !hud.dataset.conflito) {
       hud.dataset.conflito = 1;
       hud.textContent += "\nCONTA ABERTA EM OUTRO LUGAR";
