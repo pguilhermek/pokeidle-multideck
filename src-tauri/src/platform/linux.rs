@@ -13,7 +13,34 @@ use webkit2gtk::WebViewExt;
 /// O WebKitGTK não tem um modo de baixa memória que ligue e desligue por tela.
 pub const HAS_ECO: bool = false;
 
-pub fn init() {}
+/// Precisa rodar antes de qualquer janela: os processos do motor web herdam a variável.
+pub fn init() {
+    const VAR: &str = "GST_PLUGIN_FEATURE_RANK";
+    let ranks = std::env::var(VAR).into_iter().chain([alpha_decoders_off()]);
+    std::env::set_var(VAR, ranks.collect::<Vec<_>>().join(","));
+}
+
+/// Os vídeos da página inicial do pokeidle.io são VP9 com transparência, e o decodificador
+/// desse formato no GStreamer (visto no 1.26.2 com placa AMD) derruba a página inteira.
+/// Sem ele, o vídeo toca pelo decodificador comum, só que sem transparência.
+fn alpha_decoders_off() -> String {
+    let gpus: Vec<String> = fs::read_dir("/dev/dri")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|name| name.starts_with("renderD"))
+        .collect();
+    let mut off = Vec::new();
+    for codec in ["vp8", "vp9"] {
+        for prefix in ["", "va", "nv", "v4l2sl"] {
+            off.push(format!("{prefix}{codec}alphadecodebin:NONE"));
+        }
+        // Com mais de uma placa de vídeo, o nome inclui qual delas é usada.
+        off.extend(gpus.iter().map(|gpu| format!("va{codec}{gpu}alphadecodebin:NONE")));
+    }
+    off.join(",")
+}
 
 pub fn data_root() -> PathBuf {
     let xdg = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from);
