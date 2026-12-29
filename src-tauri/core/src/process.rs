@@ -78,6 +78,8 @@ mod tests {
         assert_eq!(kb_field(rollup, "Swap"), None);
     }
 
+    // No Windows, "/d" não é um caminho absoluto, e esta função só é usada no Linux.
+    #[cfg(unix)]
     #[test]
     fn pasta_de_dados_no_linux() {
         let root = |x: Option<&str>, h: Option<&str>| linux_data_root(x.map(Into::into), h.map(Into::into));
