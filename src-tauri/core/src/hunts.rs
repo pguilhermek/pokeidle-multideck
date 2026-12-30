@@ -3,7 +3,7 @@
 //! A hunt atual é medida pelo que os totais da sessão aumentam entre duas leituras. O "/h" que o jogo
 //! mostra não serve: a sessão não zera na troca, então ele mistura todas as hunts que passaram por ela.
 //! As outras são calculadas a partir dessa medida, sem precisar ir até elas.
-use crate::forecast::{coins_per_kill, danger, species, unnamed, xp_per_kill, Fighter, Ground, Species, Type};
+use crate::forecast::{coins_per_kill, danger, is_shielded, species, unnamed, wear, xp_per_kill, Fighter, Ground, Species, Type};
 use crate::parser::{Area, MeterReading, Place, SlotTelemetry};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -22,8 +22,8 @@ const HORDE: u64 = 16;
 const READY_HORDES: u32 = 3;
 /// Quanto o ritmo costuma variar de uma horda para outra. Vale por 3 hordas quando há poucas medidas.
 const USUAL_SPREAD: f64 = 0.10;
-/// Erro do cálculo, além do erro da medida de onde ele parte. Na conferência com a previsão do próprio
-/// jogo, 5 de 6 espécies ficaram dentro disso, e a pior errou 18%.
+/// Erro do cálculo, além do erro da medida de onde ele parte. Entre duas hunts medidas em uma conta de
+/// verdade, ele errou menos de 10%. Diante da previsão do próprio jogo, a pior de 6 espécies errou 18%.
 const CALC_MARGIN: f64 = 0.15;
 /// Diferença de XP/h que não justifica trocar. Abaixo dela, decidem as Coins.
 const TIE: f64 = 0.10;
@@ -373,6 +373,7 @@ impl History {
     fn yields(&self, spot: &Spot, trainer_level: u32, types: &[Type], day: i64) -> Yields {
         let same_team = |r: &Record| r.trainer == spot.trainer && r.pokemon == spot.pokemon && day - r.day < KEEP_DAYS;
         let is_here = |hunt: &str, level: u32| hunt == spot.hunt && level == spot.level;
+        let shielded = is_shielded(trainer_level);
         let me = species(&spot.pokemon).cloned().or_else(|| unnamed(types));
 
         // De onde sai a força do Pokemon: da hunt atual, ou da medida mais recente dele em outra. As
@@ -385,13 +386,13 @@ impl History {
             .max_by_key(|r| (!easy(r), r.day == day && is_here(&r.hunt, r.level), r.day, r.hordes));
         let fighter = measure.zip(me.as_ref()).and_then(|(r, me)| {
             let wild = self.wild(&r.hunt);
-            let ground = Ground { wild: &wild, level: r.level, day_type: self.day_types.get(&r.day).copied() };
+            let ground = Ground { wild: &wild, level: r.level, day_type: self.day_types.get(&r.day).copied(), shielded };
             Fighter::from_measure(me, &ground, r.per_hour(r.kills as f64)).map(|f| (r, f))
         });
         let day_type = self.day_types.get(&day).copied();
         let danger_in = |hunt: &str, level: u32| {
             let wild = self.wild(hunt);
-            me.as_ref().filter(|_| !wild.is_empty()).map(|me| danger(me, &Ground { wild: &wild, level, day_type }))
+            me.as_ref().filter(|_| !wild.is_empty()).map(|me| danger(me, &Ground { wild: &wild, level, day_type, shielded }))
         };
         let danger_here = danger_in(&spot.hunt, spot.level).filter(|d| *d > 0.0);
         let harder = |hunt: &str, level: u32| danger_here.and_then(|here| Some(danger_in(hunt, level)? / here)).unwrap_or(1.0);
@@ -407,17 +408,31 @@ impl History {
             danger: harder(&r.hunt, r.level),
             exits: r.exits,
         };
+        // Gasto por hora em cada hunt medida no mesmo dia, com o quanto o Pokemon apanha nela.
+        let costs: Vec<(f64, f64)> = measure.zip(me.as_ref()).map_or_else(Vec::new, |(from, me)| {
+            let measured = self.records.iter().filter(|r| same_team(r) && r.ready() && r.day == from.day);
+            measured.filter_map(|r| {
+                let wild = self.wild(&r.hunt);
+                let kills = r.per_hour(r.kills as f64);
+                let day_type = self.day_types.get(&r.day).copied();
+                let wear = wear(me, &Ground { wild: &wild, level: r.level, day_type, shielded }, kills);
+                (!wild.is_empty() && wear > 0.0).then(|| (wear, kills * coins_per_kill(r.level) - r.per_hour(r.coins as f64)))
+            }).collect()
+        });
         let calculated = |hunt: &str, level: u32| {
             let (from, fighter) = fighter.as_ref()?;
             let wild = self.wild(hunt);
-            let kills = fighter.kills_per_hour(&Ground { wild: &wild, level, day_type });
-            // O gasto com bolas e poções fica como está; muda o que cai dos selvagens.
-            let loot = kills * coins_per_kill(level) - from.per_hour(from.kills as f64) * coins_per_kill(from.level);
+            let ground = Ground { wild: &wild, level, day_type, shielded };
+            let kills = fighter.kills_per_hour(&ground);
+            // Poções gastam conforme o Pokemon apanha: vale a proporção da hunt medida mais parecida.
+            let wear = wear(me.as_ref()?, &ground, kills).max(1.0);
+            let unlike = |c: &(f64, f64)| (c.0 / wear).ln().abs();
+            let cost = costs.iter().min_by(|a, b| unlike(a).total_cmp(&unlike(b))).map_or(0.0, |c| c.1.max(0.0) * wear / c.0);
             (kills > 0.0).then(|| Yield {
                 hunt: hunt.to_string(),
                 level,
                 xp: kills * xp_per_kill(level),
-                coins: from.per_hour(from.coins as f64) + loot,
+                coins: kills * coins_per_kill(level) - cost,
                 kills,
                 margin: CALC_MARGIN.hypot(from.margin()),
                 source: Source::Calculated,
@@ -1073,9 +1088,10 @@ mod tests {
     #[test]
     fn a_tipagem_do_dia_muda_o_calculo() {
         let (mut h, spot) = com_mapa(1_058.0);
-        let larvitar = |h: &History| h.outlook(&spot, 407, &[], DAY).calculated.into_iter().find(|c| c.hunt == "Larvitar").unwrap();
+        let em = |h: &History, hunt: &str, nivel| h.outlook(&spot, nivel, &[], DAY).calculated.into_iter().find(|c| c.hunt == hunt).unwrap();
+        let larvitar = |h: &History| em(h, "Larvitar", 2_000);
         let normal = larvitar(&h).kills_per_hour;
-        let caterpie = |h: &History| h.outlook(&spot, 407, &[], DAY).calculated.into_iter().find(|c| c.hunt == "Caterpie").unwrap();
+        let caterpie = |h: &History| em(h, "Caterpie", 2_000);
         // Dia de Inseto: só a hunt de Inseto fica mais difícil.
         let facil = caterpie(&h).kills_per_hour;
         assert!(h.learn_day_type(DAY, 11));
@@ -1086,8 +1102,42 @@ mod tests {
         h.records[0].day = DAY - 1;
         h.learn_day_type(DAY - 1, 0);
         h.learn_day_type(DAY, PEDRA);
-        let aqui = h.outlook(&spot, 407, &[], DAY).calculated.into_iter().find(|c| c.hunt == "Ancient Pupitar").unwrap();
-        assert!(aqui.kills_per_hour < 0.95 * 1_058.0, "{}", aqui.kills_per_hour);
+        let aqui = em(&h, "Ancient Pupitar", 2_000).kills_per_hour;
+        assert!(aqui < 0.95 * 1_058.0, "{aqui}");
+        // Com o Shield do Novato, só o Tyranitar da pessoa fica mais forte.
+        let aqui = em(&h, "Ancient Pupitar", 407).kills_per_hour;
+        assert!(aqui > 1_058.0, "{aqui}");
+    }
+
+    /// Duas hunts que uma conta de verdade mediu com o mesmo Charizard, no mesmo dia de Veneno, com o
+    /// Shield do Novato: Spinarak Nv 230 e Forretress Nv 440.
+    #[test]
+    fn uma_hunt_de_verdade_preve_a_outra() {
+        const VENENO: Type = 7;
+        let medida = |hunt: &str, level, kills_h: f64, coins| {
+            Record { pokemon: "Charizard".into(), ..registro(&(hunt, DAY, 8, kills_h * xp_per_kill(level), coins), level, kills_h) }
+        };
+        let spinarak = medida("Spinarak", 230, 896.0, 799_100);
+        let forretress = medida("Forretress", 440, 390.0, -88_900);
+        let em = |r: &Record| Spot { trainer: "conta".into(), hunt: r.hunt.clone(), level: r.level, pokemon: "Charizard".into() };
+        let calcula = |medidas: Vec<Record>, aqui: &Record, hunt: &str| {
+            let mut h = History { records: medidas, ..History::default() };
+            h.bonus.insert("conta".into(), 484.7);
+            h.learn_day_type(DAY, VENENO);
+            let area = |name: &str, level| Area { name: name.into(), level, others: Vec::new() };
+            h.learn_areas(vec![area("Spinarak", 230), area("Forretress", 440), area("Sunkern", 200)]);
+            h.outlook(&em(aqui), 458, &[], DAY).calculated.into_iter().find(|c| c.hunt == hunt).unwrap()
+        };
+        let perto = |a: f64, b: f64| (a / b - 1.0).abs() < 0.1;
+
+        let c = calcula(vec![forretress.clone()], &forretress, "Spinarak");
+        assert!(perto(c.kills_per_hour, 896.0) && perto(c.xp_per_hour, 120.73e6), "{c:?}");
+        assert!((c.coins_per_hour - 799_100.0).abs() < 100_000.0, "{c:?}");
+        let c = calcula(vec![spinarak.clone()], &spinarak, "Forretress");
+        assert!(perto(c.kills_per_hour, 390.0) && perto(c.xp_per_hour, 118.24e6), "{c:?}");
+        // Sunkern quase não machuca: não herda o gasto com poções de Forretress.
+        let c = calcula(vec![spinarak.clone(), forretress], &spinarak, "Sunkern");
+        assert!(c.coins_per_hour > 1e6, "{c:?}");
     }
 
     #[test]
