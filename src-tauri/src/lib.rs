@@ -6,8 +6,8 @@ mod update;
 use alerts::{send_discord_webhook, AlertEvent};
 use config::{load_config, load_hunts, load_session, profile_dir, save_config as persist_config, save_hunts, save_session as persist_session,
     AppConfig, LayoutRequest, Session};
-use pokeidle_core::hunts::{game_day, Advice, History, HuntMeter, HuntSummary};
-use pokeidle_core::parser::{parse_hud_snapshot, SlotTelemetry};
+use pokeidle_core::hunts::{game_day, History, HuntMeter, HuntSummary, Outlook};
+use pokeidle_core::parser::{parse_hud_snapshot, read_hunt_list, Area, SlotTelemetry};
 use pokeidle_core::watchdog::{Decision, WatchdogSettings, WatchdogSlot};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -55,7 +55,9 @@ struct HuntTracker {
 #[derive(Serialize)]
 struct HuntReport {
     hunts: Vec<HuntSummary>,
-    advice: Option<Advice>,
+    outlook: Option<Outlook>,
+    /// Quantas hunts o app já viu no jogo.
+    known: usize,
 }
 
 fn slot_label(slot_id: u8) -> String {
@@ -66,6 +68,7 @@ fn slot_label(slot_id: u8) -> String {
 struct RawDomSnapshot {
     title: String,
     body: String,
+    map: String,
 }
 
 /// Lê o texto da página, sem alterar nada nela, e passa pelo parser e pelo watchdog.
@@ -76,7 +79,7 @@ fn read_slot_snapshot(app: AppHandle, state: Arc<SharedState>, slot_id: u8) {
     platform::read_page_text(&wv, move |json| {
         if let Ok(snap) = serde_json::from_str::<RawDomSnapshot>(&json) {
             let telemetry = parse_hud_snapshot(slot_id, &snap.title, &snap.body);
-            process_telemetry(&app, &state, telemetry);
+            process_telemetry(&app, &state, telemetry, read_hunt_list(&snap.map));
         }
     });
 }
@@ -142,12 +145,16 @@ fn today() -> i64 {
     game_day(chrono::Utc::now().timestamp())
 }
 
-fn process_telemetry(app: &AppHandle, state: &Arc<SharedState>, t: SlotTelemetry) {
+fn process_telemetry(app: &AppHandle, state: &Arc<SharedState>, t: SlotTelemetry, areas: Vec<Area>) {
     let cfg = state.config.lock().unwrap().clone();
     let better_hunt = {
         let mut guard = state.hunts.lock().unwrap();
         let HuntTracker { meters, history, unsaved } = &mut *guard;
         let meter = &mut meters[(t.slot_id - 1) as usize];
+        *unsaved |= history.learn_areas(areas);
+        if let Some(day_type) = t.day_type {
+            *unsaved |= history.learn_day_type(today(), day_type);
+        }
         meter.on_telemetry(&t, Instant::now()).and_then(|sample| {
             history.add(sample, today());
             *unsaved = true;
@@ -371,7 +378,11 @@ fn save_config(app: AppHandle, state: State<'_, Arc<SharedState>>, config: AppCo
 fn get_hunts(state: State<'_, Arc<SharedState>>, slot_id: u8, trainer: String) -> HuntReport {
     let HuntTracker { meters, history, .. } = &*state.hunts.lock().unwrap();
     let meter = meters.get((slot_id as usize).wrapping_sub(1));
-    HuntReport { hunts: history.summary(&trainer, today()), advice: meter.and_then(|m| m.advice(history, today())) }
+    HuntReport {
+        hunts: history.summary(&trainer, today()),
+        outlook: meter.and_then(|m| m.outlook(history, today())),
+        known: history.known_areas(),
+    }
 }
 
 #[tauri::command]

@@ -40,7 +40,8 @@ const state = {
     alertFlag: null,
     measuring: false, // o jogo mostra os totais que o app precisa para medir a hunt
     hunts: [],
-    advice: null,
+    outlook: null, // recomendação e hunts calculadas
+    knownHunts: 0,
   })),
   events: [],
   config: null,
@@ -327,10 +328,10 @@ function renderDashboard() {
   }
 }
 
-const HUNT_CONFIDENCE = {
-  measuring: ["medindo", "Menos de 30 minutos medidos: a sorte ainda pesa muito"],
-  hint: ["indício", "De 30 minutos a 1 hora medidos"],
-  reliable: ["confiável", "1 hora ou mais medida"],
+const HUNT_SOURCE = {
+  measuring: () => ["medindo", "Menos de 3 hordas medidas: a sorte ainda pesa muito"],
+  measured: (h) => [`medido ±${Math.round(h.margin)}%`, "Margem de erro da medida. Diminui a cada horda"],
+  calculated: (h) => [`calculado ±${Math.round(h.margin)}%`, "Calculado com as fórmulas do jogo, a partir da hunt em que este Pokemon foi medido"],
 };
 
 function fmtDuration(secs) {
@@ -346,7 +347,8 @@ async function loadHunts(s) {
   if (!s.trainer) return;
   const report = await invoke("get_hunts", { slotId: s.id, trainer: s.trainer });
   s.hunts = report.hunts;
-  s.advice = report.advice;
+  s.outlook = report.outlook;
+  s.knownHunts = report.known;
   if (s.id === state.focusedSlot) renderHunts();
 }
 
@@ -355,31 +357,50 @@ function renderHunts() {
   const s = state.slots[state.focusedSlot - 1];
   $("huntsAccount").textContent = slotDisplayName(s);
   const el = (cls, text) => Object.assign(document.createElement("span"), { className: cls, textContent: text });
-  const rows = s.hunts.map((h) => {
-    const row = document.createElement("div");
-    row.className = "hunt-item";
-    const exits = h.exits ? ` · ${h.exits === 1 ? "1 volta" : `${h.exits} voltas`} do Centro` : "";
-    row.append(
+  const row = (h, left, right) => {
+    const item = document.createElement("div");
+    item.className = "hunt-item";
+    const [label, title] = HUNT_SOURCE[h.source](h);
+    item.append(
       el("hunt-name", `${h.hunt} Nv ${h.level}`),
       el("hunt-xp", `${fmtCompact(h.xp_per_hour).replace("/h", "")} XP/h`),
-      el("hunt-detail", h.pokemon ? `com ${h.pokemon}` : ""),
+      el("hunt-detail", left),
       el("hunt-detail", `${fmtSigned(h.coins_per_hour).replace("/h", "")} Coins/h`),
-      el("hunt-detail", `${fmtDuration(h.secs)}${exits}`),
-      el(`hunt-confidence ${h.confidence}`, HUNT_CONFIDENCE[h.confidence][0])
+      el("hunt-detail", right),
+      Object.assign(el(`hunt-source ${h.source}`, label), { title })
     );
-    row.lastChild.title = HUNT_CONFIDENCE[h.confidence][1];
-    return row;
-  });
-  if (s.running && s.measuring && s.advice) {
-    const box = document.createElement("div");
-    box.className = `hunt-advice ${s.advice.action}`;
-    box.append(el("hunt-name", s.advice.title), el("hunt-detail", s.advice.reason));
-    rows.unshift(box);
-  }
+    return item;
+  };
+  const kills = (h) => `${Math.round(h.kills_per_hour).toLocaleString("pt-BR")} abates/h`;
+  const rows = [];
+
+  const outlook = s.running && s.measuring ? s.outlook : null;
   if (s.running && !s.measuring) {
-    rows.unshift(el("empty-note", "Para medir, ligue o Modo Economia no jogo ou deixe o painel Sessão aberto."));
-  } else if (!rows.length) {
+    rows.push(el("empty-note", "Para medir, ligue o Modo Economia no jogo ou deixe o painel Sessão aberto."));
+  }
+  if (outlook) {
+    const box = document.createElement("div");
+    box.className = `hunt-advice ${outlook.advice.action}`;
+    box.append(el("hunt-name", outlook.advice.title), el("hunt-detail", outlook.advice.reason));
+    rows.push(box);
+  }
+  if (outlook?.calculated.length) {
+    const pokemon = outlook.calculated[0].pokemon;
+    rows.push(el("hunt-group", `Calculadas para agora${pokemon ? ` com ${pokemon}` : ""}`));
+    rows.push(...outlook.calculated.map((h) => row(h, kills(h), "")));
+  }
+  if (s.hunts.length) {
+    rows.push(el("hunt-group", "Medidas nos últimos 30 dias"));
+    rows.push(...s.hunts.map((h) => {
+      const exits = h.exits ? ` · ${h.exits === 1 ? "1 volta" : `${h.exits} voltas`} do Centro` : "";
+      return row(h, `${h.pokemon ? `com ${h.pokemon} · ` : ""}${kills(h)}`, `${fmtDuration(h.secs)}${exits}`);
+    }));
+  } else if (!s.running || s.measuring) {
     rows.push(el("empty-note", s.running ? "Medindo. O primeiro resultado aparece em cerca de 1 minuto de hunt." : "Ligue a conta para ver as hunts medidas."));
+  }
+  if (outlook && outlook.advice.action !== "alone") {
+    const known = `O app conhece ${s.knownHunts === 1 ? "1 hunt" : `${s.knownHunts} hunts`}.`;
+    rows.push(el("empty-note", `${known} Para incluir mais, abra o Mapa do jogo em modo Lista, uma vez em cada região.`));
   }
   $("huntsList").replaceChildren(...rows);
 }

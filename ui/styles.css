@@ -587,9 +587,10 @@ html, body {
 
 .hunt-name, .hunt-xp { font-size: 12px; font-weight: 700; }
 .hunt-xp { color: var(--gold); }
-.hunt-detail, .hunt-confidence { font-size: 11px; color: var(--muted); }
-.hunt-confidence.hint { color: var(--amber); }
-.hunt-confidence.reliable { color: var(--green); }
+.hunt-detail, .hunt-source, .hunt-group { font-size: 11px; color: var(--muted); }
+.hunt-source.calculated { color: var(--amber); }
+.hunt-source.measured { color: var(--green); }
+.hunt-group { margin-top: 4px; }
 
 /* LIVES DRAWER */
 .lives-chrome {
