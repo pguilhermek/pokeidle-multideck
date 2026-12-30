@@ -62,6 +62,11 @@
     await mostra("1x1", 1);
     // Máquinas lentas e sem placa de vídeo levam vários segundos até o primeiro desenho.
     await fase("so_conta_1", 10000);
+    // Com o cartão do Pokemon, o cálculo tem que aparecer antes das 3 hordas.
+    for (let i = 0; i < 20 && !diario.cedo?.outlook; i++) {
+      await espera(1000);
+      diario.cedo = await invoke("get_hunts", { slotId: 1, trainer: "treinador_teste" });
+    }
     await mostra("1x1", 3);
     await fase("so_conta_3");
     await mostra("2x2", 1);

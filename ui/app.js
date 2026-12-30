@@ -331,7 +331,7 @@ function renderDashboard() {
 const HUNT_SOURCE = {
   measuring: () => ["medindo", "Menos de 3 hordas medidas: a sorte ainda pesa muito"],
   measured: (h) => [`medido ±${Math.round(h.margin)}%`, "Margem de erro da medida. Diminui a cada horda"],
-  calculated: (h) => [`calculado ±${Math.round(h.margin)}%`, "Calculado com as fórmulas do jogo, a partir da hunt em que este Pokemon foi medido"],
+  calculated: (h) => [`calculado ±${Math.round(h.margin)}%`, "Calculado com as fórmulas do jogo e a força deste Pokemon. A medida de 3 hordas confirma"],
 };
 
 function fmtDuration(secs) {

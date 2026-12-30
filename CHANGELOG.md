@@ -1,5 +1,13 @@
 # Versões
 
+## 0.1.4
+
+- **O HxH calcula assim que a conta entra na hunt**, sem esperar 3 hordas. A força do Pokemon agora sai do cartão dele: nível, IV, qualidade e potência. Em 7 hunts medidas em contas de verdade, o cálculo errou 4% em média e 9% no pior caso.
+- O aviso "Hunt fácil demais para comparar" só aparece quando o cartão não basta, como em um Pokemon com apelido.
+- As Coins calculadas seguem o HP que o Pokemon deve perder em cada hunt. Antes, algumas apareciam com milhões de prejuízo por hora.
+- Hunts em que o seu Pokemon cairia o tempo todo ficam fora da lista. Nas outras, o app avisa quando um golpe pode tirar boa parte do HP.
+- Pokemon com refino ("+5" ao lado do nome) é reconhecido pela espécie.
+
 ## 0.1.3
 
 - **HxH mais certeiro no dia do tipo.** O cálculo ignorava o Shield do Novato e tratava os selvagens do tipo do dia como mais fortes. Em uma conta de verdade, isso fazia uma hunt de 900 abates/h aparecer com 433. Agora a conta dá 923.
