@@ -90,6 +90,9 @@
     state.focusedSlot = 3;
     renderAll();
     diario.conselhoNaTela = $("huntsList").innerText;
+    // De volta à conta 1: a próxima leitura salva a conta em foco, e o run.py confere isso ao reabrir.
+    state.focusedSlot = 1;
+    renderAll();
   } catch (e) {
     diario.erros.push(String(e));
   }
