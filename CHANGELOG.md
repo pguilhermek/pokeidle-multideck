@@ -1,5 +1,10 @@
 # Versões
 
+## 0.1.3
+
+- **HxH mais certeiro no dia do tipo.** O cálculo ignorava o Shield do Novato e tratava os selvagens do tipo do dia como mais fortes. Em uma conta de verdade, isso fazia uma hunt de 900 abates/h aparecer com 433. Agora a conta dá 923.
+- As Coins das hunts calculadas levam em conta quanto o seu Pokemon apanha em cada uma. Antes, uma hunt fácil herdava o gasto com poções de uma difícil.
+
 ## 0.1.2
 
 - **HxH, a comparação de hunts** no Painel. A hunt atual é medida em 3 hordas, com a margem de erro ao lado: XP/h, lucro/h, abates/h e idas ao Centro, com histórico de 30 dias por conta. Precisa do Modo Economia ligado no jogo ou do painel Sessão aberto.

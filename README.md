@@ -190,12 +190,12 @@ O jogo publica na Poképédia as fórmulas de dano, XP e Coins. Só falta saber 
 - Vence a de maior XP/h. Entre as que ficam a menos de 10% da primeira, vence a de mais Coins/h.
 - **Troque** aparece quando a outra hunt já foi medida hoje. **Teste**, quando ela só foi calculada ou medida em outro dia. Depois de 3 hordas lá, vale a medida.
 - Em uma hunt muito fácil, onde tudo cai no primeiro golpe, não dá para saber a força do Pokemon. O app pede 3 hordas em uma de nível mais alto.
-- A tipagem do dia entra na conta, porque dobra a força dos Pokemon daquele tipo. O app lê essa informação com o **Modo Economia** ligado. O dia do jogo vira às 18:00 de Brasília.
+- A tipagem do dia entra na conta, porque dobra a força dos Pokemon daquele tipo. Abaixo do nível 1.160, o app supõe que o Shield do Novato está ativo e que só os seus ficam mais fortes. O app lê essa informação com o **Modo Economia** ligado. O dia do jogo vira às 18:00 de Brasília.
 - O aviso na área de trabalho e no Discord vem no máximo uma vez por dia para cada troca, e dá para desligar nas configurações.
 
 **Para conhecer as hunts, o app precisa ver o Mapa.** O nível de cada uma só aparece dentro do jogo. Abra o Mapa em modo **Lista**, uma vez em cada região, e espere uns 10 segundos em cada uma. Ele guarda os níveis para todas as contas, e só sugere hunts que o seu nível já libera.
 
-**O cálculo é uma estimativa.** A margem de ±15% ou mais vem da comparação com duas previsões da Melhor hunt do jogo. Ele não prevê quedas: avisa quando os selvagens de lá batem bem mais forte, mas quem confirma é o teste.
+**O cálculo é uma estimativa**, com margem de ±15% ou mais. Em uma conta de verdade, a medida de uma hunt previu a outra com menos de 10% de erro. O gasto com poções é estimado pela hunt medida em que o seu Pokemon apanha de forma mais parecida. Ele não prevê quedas: avisa quando os selvagens de lá batem bem mais forte, mas quem confirma é o teste.
 
 **O app nunca troca de hunt.** Quem troca é você, no jogo. Se for seguir a recomendação, desligue a Melhor hunt do jogo, para ela não desfazer a sua escolha.
 </details>

@@ -115,11 +115,27 @@ pub fn unnamed(types: &[Type]) -> Option<Species> {
     Some(Species { types: types.to_vec(), hp: s, atk: s, def: s, sp_atk: s, sp_def: s, moves: moves.collect() })
 }
 
-/// Selvagens de uma hunt e o tipo do dia em que se caça nela.
+/// Selvagens de uma hunt e as condições em que se caça nela.
 pub struct Ground<'a> {
     pub wild: &'a [&'a Species],
     pub level: u32,
     pub day_type: Option<Type>,
+    /// Shield do Novato: a tipagem do dia fortalece só os Pokemon da pessoa, não os selvagens.
+    pub shielded: bool,
+}
+
+impl Ground<'_> {
+    fn wild_boost(&self, wild: &Species) -> f64 {
+        if self.shielded { 1.0 } else { day_boost(wild, self.day_type) }
+    }
+}
+
+/// O Shield do Novato vale abaixo do nível do meio dos veteranos, que o jogo recalcula todo dia e só mostra
+/// em uma janela. Em 17/11/2026 era 1.160, e ele só tem subido.
+const SHIELD_LEVEL: u32 = 1_160;
+
+pub fn is_shielded(trainer_level: u32) -> bool {
+    trainer_level < SHIELD_LEVEL
 }
 
 fn day_boost(s: &Species, day_type: Option<Type>) -> f64 {
@@ -154,7 +170,7 @@ fn kills_per_hour(me: &Species, strength: f64, ground: &Ground) -> f64 {
         basic: f64,
     }
     let targets: Vec<Target> = ground.wild.iter().map(|w| {
-        let boost = day_boost(w, ground.day_type);
+        let boost = ground.wild_boost(w);
         let hit = |kind: Type, physical: bool, power: f64| {
             let (atk, def) = if physical { (me.atk, w.def) } else { (me.sp_atk, w.sp_def) };
             let stab = if me.types.contains(&kind) { STAB } else { 1.0 };
@@ -234,9 +250,15 @@ pub fn danger(me: &Species, ground: &Ground) -> f64 {
     let total: f64 = ground.wild.iter().map(|w| {
         let best = w.types.iter().map(|&t| effectiveness(t, &me.types)).fold(0.0, f64::max);
         let atk = (stat(w.atk, ground.level) / (me.def + 32.0)).max(stat(w.sp_atk, ground.level) / (me.sp_def + 32.0));
-        (2.0 * level / 5.0 + 2.0) * atk * best * day_boost(w, ground.day_type)
+        (2.0 * level / 5.0 + 2.0) * atk * best * ground.wild_boost(w)
     }).sum();
     total / ground.wild.len().max(1) as f64
+}
+
+/// Quanto o Pokemon apanha em uma hora, para comparar o gasto com poções de uma hunt com o de outra.
+/// Andando até o próximo selvagem ele não apanha.
+pub fn wear(me: &Species, ground: &Ground, kills_h: f64) -> f64 {
+    danger(me, ground) * (3600.0 - kills_h * WALK_SECS).max(180.0)
 }
 
 /// XP de treinador por abate, sem bônus. Depende só do nível da hunt.
@@ -256,7 +278,7 @@ mod tests {
     use super::*;
 
     fn ground<'a>(wild: &'a [&'a Species], level: u32) -> Ground<'a> {
-        Ground { wild, level, day_type: None }
+        Ground { wild, level, day_type: None, shielded: false }
     }
 
     #[test]
@@ -313,9 +335,15 @@ mod tests {
         let (larvitar, pedra) = ([species("Larvitar").unwrap()], 12);
         let me = species("Blastoise").unwrap();
         let f = Fighter::from_measure(me, &ground(&larvitar, 290), 400.0).unwrap();
-        let no_dia = Ground { wild: &larvitar, level: 290, day_type: Some(pedra) };
+        let no_dia = Ground { wild: &larvitar, level: 290, day_type: Some(pedra), shielded: false };
         assert!(f.kills_per_hour(&no_dia) < 0.6 * 400.0);
         assert!(danger(me, &no_dia) > 1.9 * danger(me, &ground(&larvitar, 290)));
+        // Com o Shield do Novato, o selvagem fica normal, mas o Pokemon da pessoa segue 2x.
+        let protegido = Ground { shielded: true, ..no_dia };
+        assert!((f.kills_per_hour(&protegido) / 400.0 - 1.0).abs() < 0.02);
+        let tyranitar = species("Tyranitar").unwrap();
+        let f = Fighter::from_measure(tyranitar, &ground(&larvitar, 290), 400.0).unwrap();
+        assert!(f.kills_per_hour(&protegido) > 1.3 * 400.0);
     }
 
     #[test]
