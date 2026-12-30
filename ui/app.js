@@ -7,6 +7,9 @@ const state = {
   drawer: "none", // "none" | "dashboard" | "lives"
   settingsOpen: false,
   renameModalOpen: false,
+  updateModalOpen: false,
+  update: null, // resposta de "update_status"
+  sessionReady: false,
   privacyMode: false,
   allMuted: false,
   livesLoaded: false,
@@ -19,6 +22,7 @@ const state = {
     muted: false,
     zoom: 1.0,
     ecoMode: true,
+    hunting: false,
     status: "off", // off | loading | ok | warn | err
     statusText: "Desligado",
     trainer: "",
@@ -69,7 +73,8 @@ function slotDisplayName(slot) {
 }
 
 async function syncLayoutToBackend() {
-  const overlayBlocking = state.settingsOpen || state.renameModalOpen;
+  const overlayBlocking = state.settingsOpen || state.renameModalOpen || state.updateModalOpen;
+  saveSession();
   try {
     await invoke("update_layout", {
       req: {
@@ -84,6 +89,81 @@ async function syncLayoutToBackend() {
   } catch (e) {
     console.error("update_layout error:", e);
   }
+}
+
+// Guarda como o app está, para voltar igual depois de fechar ou atualizar.
+let lastSession = "";
+async function saveSession() {
+  if (!state.sessionReady) return; // ainda reabrindo: gravar agora apagaria o que falta reabrir
+  const session = {
+    layout: state.layout,
+    focused_slot: state.focusedSlot,
+    accounts: state.slots.map((s) => ({ open: s.running, hunting: s.running && s.hunting, muted: s.muted, zoom: s.zoom })),
+  };
+  const text = JSON.stringify(session);
+  if (text === lastSession) return;
+  lastSession = text;
+  try {
+    await invoke("save_session", { session });
+  } catch (e) {
+    lastSession = "";
+    console.error("save_session error:", e);
+  }
+}
+
+async function restoreSession() {
+  const session = await invoke("get_session");
+  const open = state.config.reopen_accounts ? session.accounts.map((a, i) => ({ ...a, id: i + 1 })).filter((a) => a.open) : [];
+  state.layout = session.layout;
+  for (const a of open) {
+    const s = state.slots[a.id - 1];
+    s.muted = a.muted || state.config.start_muted;
+    s.zoom = a.zoom;
+    await startSlot(a.id, a.hunting);
+  }
+  if (open.length) state.focusedSlot = session.focused_slot;
+  state.sessionReady = true;
+}
+
+function renderUpdate() {
+  const u = state.update;
+  if (!u) return;
+  const ready = u.phase === "ready" || u.phase === "installing";
+  $("btnUpdate").classList.toggle("hidden", !ready);
+  $("btnUpdateLabel").textContent = u.install_on_close ? `${u.version} ao fechar` : `Atualizar para ${u.version}`;
+  $("btnOpenUpdate").classList.toggle("hidden", !ready);
+  $("btnCheckUpdate").disabled = ["checking", "downloading", "installing"].includes(u.phase);
+
+  const texts = {
+    idle: "",
+    checking: "Procurando…",
+    up_to_date: "Você já tem a versão mais nova.",
+    downloading: `Baixando a versão ${u.version}…`,
+    ready: `A versão ${u.version} está pronta para instalar.`,
+    installing: "Instalando…",
+  };
+  $("updateText").textContent = `Versão instalada: ${u.current}. ${u.error || texts[u.phase]}`;
+
+  if (!ready) return;
+  const running = state.slots.filter((s) => s.running);
+  $("updateModalTitle").textContent = `Versão ${u.version} pronta`;
+  $("updateNotes").textContent = u.notes || "";
+  $("updateNotes").classList.toggle("hidden", !u.notes);
+  $("updateWarning").textContent = running.length
+    ? `Atualizar agora reinicia o app e pausa ${running.length === 1 ? "a conta ligada" : `as ${running.length} contas ligadas`} por alguns segundos.`
+    : "Nenhuma conta está ligada agora, então é um bom momento.";
+  $("updateError").textContent = u.error || "";
+  const busy = u.phase === "installing";
+  for (const id of ["btnUpdateLater", "btnUpdateOnClose", "btnUpdateNow"]) $(id).disabled = busy;
+  $("btnUpdateNow").textContent = busy ? "Instalando…" : "Atualizar agora";
+  $("btnUpdateOnClose").textContent = u.install_on_close ? "Não instalar ao fechar" : "Instalar quando eu fechar";
+}
+
+async function toggleUpdateModal(open) {
+  state.updateModalOpen = open;
+  $("updateModal").classList.toggle("hidden", !open);
+  renderUpdate();
+  await syncLayoutToBackend();
 }
 
 function renderSlotsBar() {
@@ -273,15 +353,16 @@ function renderAll() {
   renderSystemBar();
 }
 
-async function startSlot(slotId) {
+async function startSlot(slotId, wasHunting = false) {
   const s = state.slots[slotId - 1];
   s.running = true;
+  s.hunting = wasHunting;
   s.status = "loading";
   s.statusText = "Carregando...";
   state.focusedSlot = slotId;
   renderAll();
   try {
-    await invoke("start_slot", { slotId });
+    await invoke("start_slot", { slotId, wasHunting });
     // A página nasce com som, zoom e Eco padrão: reaplica o que os botões mostram.
     await invoke("set_slot_mute", { slotId, muted: s.muted });
     await invoke("set_slot_zoom", { slotId, zoom: s.zoom });
@@ -338,6 +419,7 @@ async function loadSettingsForm() {
   $("cfgLowMemoryDefault").checked = cfg.low_memory_default;
   $("cfgReduceAnimations").checked = cfg.reduce_animations;
   $("cfgStartMuted").checked = cfg.start_muted;
+  $("cfgReopenAccounts").checked = cfg.reopen_accounts;
   $("cfgPollSeconds").value = cfg.poll_seconds;
   $("cfgAlertConflict").checked = cfg.alert_conflict;
   $("cfgAlertDisconnect").checked = cfg.alert_disconnect;
@@ -356,6 +438,7 @@ async function saveSettingsForm() {
     low_memory_default: $("cfgLowMemoryDefault").checked,
     reduce_animations: $("cfgReduceAnimations").checked,
     start_muted: $("cfgStartMuted").checked,
+    reopen_accounts: $("cfgReopenAccounts").checked,
     poll_seconds: Math.max(5, Math.min(60, parseInt($("cfgPollSeconds").value, 10) || 10)),
     alert_conflict: $("cfgAlertConflict").checked,
     alert_disconnect: $("cfgAlertDisconnect").checked,
@@ -445,6 +528,7 @@ function wireEvents() {
     const s = state.slots[state.focusedSlot - 1];
     s.muted = !s.muted;
     await invoke("set_slot_mute", { slotId: s.id, muted: s.muted });
+    saveSession();
     renderAll();
   });
 
@@ -453,6 +537,7 @@ function wireEvents() {
     const next = absolute !== null ? absolute : Math.max(0.5, Math.min(1.5, Math.round((s.zoom + delta) * 10) / 10));
     s.zoom = next;
     await invoke("set_slot_zoom", { slotId: s.id, zoom: next });
+    saveSession();
     renderFocusBar();
   };
   $("btnZoomOut").addEventListener("click", () => adjustZoom(-0.1));
@@ -490,6 +575,21 @@ function wireEvents() {
     await saveSettingsForm();
     renderAll();
     await syncLayoutToBackend();
+  });
+
+  // Atualizações
+  $("btnUpdate").addEventListener("click", () => toggleUpdateModal(true));
+  $("btnOpenUpdate").addEventListener("click", () => toggleUpdateModal(true));
+  $("btnUpdateLater").addEventListener("click", () => toggleUpdateModal(false));
+  $("btnCheckUpdate").addEventListener("click", () => invoke("check_update"));
+  $("btnUpdateOnClose").addEventListener("click", async () => {
+    await invoke("install_update_on_close", { enabled: !state.update.install_on_close });
+    await toggleUpdateModal(false);
+  });
+  $("btnUpdateNow").addEventListener("click", async () => {
+    await saveSession();
+    // Se falhar, o motivo chega em "update-status" e aparece nesta mesma janela.
+    invoke("install_update_now").catch((e) => console.error(e));
   });
 
   // Lives panel
@@ -579,6 +679,9 @@ async function init() {
     s.pokeballs = payload.pokeballs;
     s.potions = payload.potions;
     s.revives = payload.revives;
+    // Tela vazia, queda ou login não dizem se havia hunt: vale a última leitura boa.
+    if (!payload.is_blank && !payload.is_reconnecting && !payload.is_conflict && !payload.is_login) s.hunting = payload.xp_visible;
+    saveSession();
     renderSlotsBar();
     renderFocusBar();
     renderDashboard();
@@ -606,6 +709,16 @@ async function init() {
     renderAll();
   });
 
+  await listen("update-status", ({ payload }) => {
+    state.update = payload;
+    renderUpdate();
+  });
+  state.update = await invoke("update_status");
+  renderUpdate();
+
+  renderAll();
+  await syncLayoutToBackend();
+  await restoreSession();
   renderAll();
   await syncLayoutToBackend();
 }

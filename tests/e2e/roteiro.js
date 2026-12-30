@@ -36,9 +36,19 @@
   };
 
   try {
+    while (!state.sessionReady) await espera(100);
+    // Segunda abertura: só anota o que o app religou sozinho.
+    if (state.config.nicknames[1] === "reabrir") {
+      diario.passo = "reaberto";
+      diario.reabertas = state.slots.filter((s) => s.running).map((s) => s.id);
+      diario.foco = state.focusedSlot;
+      diario.som = state.slots.map((s) => s.muted);
+      diario.fim = true;
+      await grava();
+      return;
+    }
     diario.passo = "roteiro começou";
     await grava();
-    while (!state.config) await espera(100);
     await espera(500);
     diario.porta = state.config.nicknames[2];
     diario.webhook = state.config.discord_webhook_url;

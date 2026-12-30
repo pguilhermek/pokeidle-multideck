@@ -1,9 +1,11 @@
 mod alerts;
 mod config;
 mod platform;
+mod update;
 
 use alerts::{send_discord_webhook, AlertEvent};
-use config::{load_config, profile_dir, save_config as persist_config, AppConfig, LayoutRequest};
+use config::{load_config, load_session, profile_dir, save_config as persist_config, save_session as persist_session, AppConfig,
+    LayoutRequest, Session};
 use pokeidle_core::parser::{parse_hud_snapshot, SlotTelemetry};
 use pokeidle_core::watchdog::{Decision, WatchdogSettings, WatchdogSlot};
 use serde::Deserialize;
@@ -332,14 +334,30 @@ fn save_config(app: AppHandle, state: State<'_, Arc<SharedState>>, config: AppCo
 }
 
 #[tauri::command]
+fn get_session() -> Session {
+    load_session()
+}
+
+#[tauri::command]
+fn save_session(session: Session) -> Result<(), String> {
+    persist_session(&session)
+}
+
+#[tauri::command]
 fn update_layout(app: AppHandle, state: State<'_, Arc<SharedState>>, req: LayoutRequest) {
     *state.layout.lock().unwrap() = req.clone();
     apply_layout_internal(&app, &req);
 }
 
 // Precisa ser `async`: no Windows, criar uma WebView em comando síncrono congela o app.
+// `was_hunting`: a conta está sendo reaberta e caçava antes, então avisa se a hunt não voltar.
 #[tauri::command]
-async fn start_slot(app: AppHandle, state: State<'_, Arc<SharedState>>, slot_id: u8) -> Result<(), String> {
+async fn start_slot(
+    app: AppHandle,
+    state: State<'_, Arc<SharedState>>,
+    slot_id: u8,
+    was_hunting: bool,
+) -> Result<(), String> {
     if !(1..=4).contains(&slot_id) {
         return Err("Slot inválido".into());
     }
@@ -373,7 +391,11 @@ async fn start_slot(app: AppHandle, state: State<'_, Arc<SharedState>>, slot_id:
     state.on_screen.lock().unwrap()[(slot_id - 1) as usize] = None;
 
     state.active_slots.lock().unwrap()[(slot_id - 1) as usize] = true;
-    state.watchdog.lock().unwrap()[(slot_id - 1) as usize] = WatchdogSlot::default();
+    let mut watchdog = WatchdogSlot::default();
+    if was_hunting {
+        watchdog.expect_hunt(Instant::now());
+    }
+    state.watchdog.lock().unwrap()[(slot_id - 1) as usize] = watchdog;
 
     let layout = state.layout.lock().unwrap().clone();
     apply_layout_internal(&app, &layout);
@@ -543,11 +565,18 @@ pub fn run() {
         // Precisa ser o primeiro plugin. Duas cópias abertas mexeriam nos mesmos logins; em vez
         // disso, abrir de novo traz a janela de volta, inclusive onde não há ícone de bandeja.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main_window(app)))
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(shared)
         .invoke_handler(tauri::generate_handler![
             get_config,
             platform_features,
             save_config,
+            get_session,
+            save_session,
+            update::update_status,
+            update::check_update,
+            update::install_update_now,
+            update::install_update_on_close,
             update_layout,
             start_slot,
             stop_slot,
@@ -564,6 +593,7 @@ pub fn run() {
             poll_now,
         ])
         .setup(move |app| {
+            app.manage(update::Updates::new(app.package_info().version.to_string()));
             platform::set_reduce_animations(shared_setup.config.lock().unwrap().reduce_animations);
 
             let main_win = WindowBuilder::new(app, "main")
@@ -600,6 +630,9 @@ pub fn run() {
                         *state_evt.in_tray.lock().unwrap() = true;
                         let req = state_evt.layout.lock().unwrap().clone();
                         apply_layout_internal(&handle_evt, &req);
+                    } else if !quitting {
+                        api.prevent_close();
+                        update::quit(&handle_evt);
                     }
                 }
                 _ => {}
@@ -628,7 +661,7 @@ pub fn run() {
                     }
                     "quit" => {
                         *state_tray.quitting.lock().unwrap() = true;
-                        app.exit(0);
+                        update::quit(app);
                     }
                     _ => {}
                 })
@@ -648,6 +681,8 @@ pub fn run() {
                 tray_builder = tray_builder.icon(icon);
             }
             tray_builder.build(app)?;
+
+            update::start_background_checks(app.handle().clone());
 
             // Background Watchdog + System RAM Monitor thread
             let handle_bg = app.handle().clone();

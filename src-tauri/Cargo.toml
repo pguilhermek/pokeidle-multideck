@@ -1,6 +1,6 @@
 [package]
 name = "pokeidle-multideck"
-version = "0.1.0"
+version = "0.1.1"
 description = "Gerenciador Multi-Contas leve para PokeIdle.io (WebView2)"
 authors = ["PokeIdle MultiDeck"]
 license = "GPL-3.0-only"
@@ -20,6 +20,7 @@ tauri-build = { version = "2", features = [] }
 pokeidle-core = { path = "core" }
 tauri = { version = "2", features = ["unstable", "tray-icon", "image-png"] }
 tauri-plugin-single-instance = "2"
+tauri-plugin-updater = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 chrono = { version = "0.4", features = ["serde"] }

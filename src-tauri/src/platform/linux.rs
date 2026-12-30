@@ -1,4 +1,4 @@
-use super::{Features, SystemStats, PAGE_TEXT_SCRIPT};
+use super::{Features, InstallOutcome, SystemStats, PAGE_TEXT_SCRIPT};
 use crate::config::AppConfig;
 use gtk::glib::object::ObjectType;
 use gtk::glib::{markup_escape_text, Variant};
@@ -9,7 +9,10 @@ use std::collections::HashMap;
 use std::ffi::CStr;
 use std::fs;
 use std::path::PathBuf;
-use tauri::{Webview, Window};
+use std::process::Command;
+use tauri::utils::{config::BundleType, platform::bundle_type};
+use tauri::{AppHandle, Webview, Window};
+use tauri_plugin_updater::Update;
 use webkit2gtk::WebViewExt;
 
 /// O WebKitGTK não tem um modo de baixa memória que ligue e desligue por tela.
@@ -147,6 +150,36 @@ pub fn notify(title: &str, body: &str) {
             eprintln!("Não foi possível mostrar a notificação: {e}");
         }
     });
+}
+
+/// Só os pacotes sabem se atualizar; uma cópia feita com `cargo run` não.
+pub fn can_update() -> bool {
+    matches!(bundle_type(), Some(BundleType::Deb | BundleType::Rpm))
+}
+
+/// O gerenciador de pacotes troca o programa com ele aberto, então as contas seguem rodando
+/// enquanto a pessoa digita a senha. O instalador do Tauri não é usado porque, ao cancelar a
+/// senha, ele a pede de novo por outros caminhos.
+pub fn install_update(_app: &AppHandle, _update: &Update, bytes: &[u8], _reopen: bool) -> InstallOutcome {
+    let (tool, flag, name) = match bundle_type() {
+        Some(BundleType::Rpm) => ("rpm", "-U", "atualizacao.rpm"),
+        _ => ("dpkg", "-i", "atualizacao.deb"),
+    };
+    let file = crate::config::app_data_root().join(name);
+    if let Err(e) = fs::write(&file, bytes) {
+        return InstallOutcome::Failed(format!("Não foi possível salvar o pacote: {e}"));
+    }
+    let status = Command::new("pkexec").arg(tool).arg(flag).arg(&file).status();
+    let _ = fs::remove_file(&file);
+    match status {
+        Ok(s) if s.success() => InstallOutcome::Installed,
+        // 126: a janela da senha foi fechada. 127: sem autorização ou senha errada.
+        Ok(s) if matches!(s.code(), Some(126 | 127)) => {
+            InstallOutcome::Failed("A senha não foi confirmada. Nada mudou, e as contas continuam rodando.".into())
+        }
+        Ok(s) => InstallOutcome::Failed(format!("O sistema recusou o pacote ({tool}: {s}).")),
+        Err(e) => InstallOutcome::Failed(format!("Não foi possível pedir a senha do sistema: {e}")),
+    }
 }
 
 fn parent_pids() -> HashMap<u32, u32> {

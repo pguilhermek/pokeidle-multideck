@@ -170,6 +170,10 @@
               <span>Iniciar contas mutadas por padrão</span>
               <input type="checkbox" id="cfgStartMuted" />
             </label>
+            <label class="toggle-row">
+              <span>Religar ao abrir o app as contas que estavam ligadas</span>
+              <input type="checkbox" id="cfgReopenAccounts" />
+            </label>
             <label class="field-row">
               <span>Intervalo de leitura do monitor (segundos)</span>
               <input type="number" id="cfgPollSeconds" min="5" max="60" />
@@ -215,6 +219,16 @@
           </div>
 
           <div class="settings-card full-span">
+            <h3>🔄 Atualizações</h3>
+            <p class="muted">O app procura versões novas ao abrir e a cada 4 horas, e baixa com as contas rodando. Ele nunca reinicia sozinho.</p>
+            <div class="webhook-row">
+              <span class="update-text" id="updateText"></span>
+              <button class="mini-btn" id="btnCheckUpdate">Procurar atualizações</button>
+              <button class="mini-btn primary hidden" id="btnOpenUpdate">Ver atualização</button>
+            </div>
+          </div>
+
+          <div class="settings-card full-span">
             <h3>💬 Discord Webhook (Alertas no celular / PC)</h3>
             <p class="muted">Receba alertas de produção parada, queda de conexão, conta aberta em outro lugar ou suprimentos baixos direto no seu Discord.</p>
             <div class="webhook-row">
@@ -232,6 +246,7 @@
   <!-- BOTTOM STATUS BAR (26px) -->
   <footer class="statusbar">
     <div class="status-left">
+      <button class="mini-btn update-btn hidden" id="btnUpdate" title="Uma versão nova já foi baixada">⬆️ <span id="btnUpdateLabel">Atualizar</span></button>
       <span class="sys-pill" id="sysRamFree" title="Memória RAM livre no computador">💾 RAM Livre: -- GB</span>
       <span class="sys-pill" id="sysRamApp" title="RAM usada pelo app, somando todas as contas abertas">⚡ App: -- MB</span>
     </div>
@@ -255,6 +270,22 @@
       <div class="mini-modal-actions">
         <button class="mini-btn" id="btnCancelRename">Cancelar</button>
         <button class="mini-btn primary" id="btnSaveRename">Salvar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Atualização pronta: a pessoa escolhe quando instalar -->
+  <div class="mini-modal hidden" id="updateModal">
+    <div class="mini-modal-box update-box">
+      <h4 id="updateModalTitle">Atualização pronta</h4>
+      <pre class="update-notes" id="updateNotes"></pre>
+      <p id="updateWarning"></p>
+      <p class="muted">O app reabre as mesmas contas depois. Se uma hunt não voltar, ele avisa. Não atualize no meio de um boss: se a conta demorar a voltar, a entrada pode ser perdida.</p>
+      <p class="update-error" id="updateError"></p>
+      <div class="mini-modal-actions">
+        <button class="mini-btn" id="btnUpdateLater">Depois</button>
+        <button class="mini-btn" id="btnUpdateOnClose">Instalar quando eu fechar</button>
+        <button class="mini-btn primary" id="btnUpdateNow">Atualizar agora</button>
       </div>
     </div>
   </div>

@@ -102,6 +102,31 @@ def diagnostica(pid):
             subprocess.run([str(cdb), "-pv", "-p", str(pid), "-c", "~*kc 60; qd"], stdout=f, stderr=f, stdin=subprocess.DEVNULL, timeout=90)
 
 
+def reabre(app, arquivo, env):
+    """Encerra o app à força, abre de novo e devolve o que ele religou sozinho."""
+    app.kill()
+    app.wait()
+    time.sleep(2)
+    cfg = json.loads(arquivo.read_text("utf-8"))
+    cfg["nicknames"][1], cfg["nicknames"][3] = "reabrir", ""
+    arquivo.write_text(json.dumps(cfg), "utf-8")
+    resposta = {"sessao": json.loads((arquivo.parent / "session.json").read_text("utf-8"))}
+    novo = subprocess.Popen([str(APP)], env=env)
+    try:
+        limite = time.time() + 40
+        while time.time() < limite and novo.poll() is None and "reabertas" not in resposta:
+            time.sleep(0.3)
+            try:
+                resposta.update(json.loads(json.loads(arquivo.read_text("utf-8"))["nicknames"][3] or "{}"))
+            except (OSError, ValueError):
+                pass
+    finally:
+        if novo.poll() is None:
+            novo.kill()
+            novo.wait()
+    return resposta
+
+
 def roda():
     servidor = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Pagina)
     threading.Thread(target=servidor.serve_forever, daemon=True).start()
@@ -135,6 +160,7 @@ def roda():
                 reaberto = True
                 segunda = subprocess.Popen([str(APP)], env=env)
         diario["app_vivo"] = app.poll() is None
+        diario["reaberto"] = reabre(app, arquivo, env) if diario.get("fim") else {}
         diario["segunda_copia_fechou"] = segunda is not None and segunda.wait(10) == 0
     except subprocess.TimeoutExpired:
         diario["segunda_copia_fechou"] = False
@@ -205,6 +231,10 @@ def confere(d):
         ok(f"{fase}: contas ligadas seguem ativas", ativa)
     if "conta_2_desligada" in d.get("fases", {}):
         ok("conta desligada parou de vez", ritmo("conta_2_desligada", 2) is None)
+
+    r = d.get("reaberto") or {}
+    ok("reabrir religa só as contas que estavam ligadas", r.get("reabertas") == [1, 3, 4] and r.get("foco") == 1, r.get("reabertas"))
+    ok("o app lembra quais contas caçavam", [a["hunting"] for a in r.get("sessao", {}).get("accounts", [])] == [True, False, True, True])
 
     c1 = (d.get("contas") or [{}])[0]
     lido = {k: c1.get(k) for k in ("treinador", "nivel", "xp", "bolas", "pocoes", "revives")}

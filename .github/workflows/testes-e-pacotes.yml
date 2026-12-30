@@ -55,6 +55,28 @@ jobs:
           path: src-tauri/target/e2e/diagnostico
           if-no-files-found: ignore
 
+  atualizacao:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -yq $PACOTES_LINUX pkexec
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          cache-on-failure: true
+      - name: Instalar uma versão e atualizar para a seguinte (Windows)
+        if: runner.os == 'Windows'
+        run: python tests/e2e/atualizacao.py
+      - name: Instalar uma versão e atualizar para a seguinte (Linux)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a -s "-screen 0 1400x900x24" dbus-run-session -- bash -c 'openbox & sleep 1; python3 tests/e2e/atualizacao.py'
+
   pacotes:
     if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     strategy:
@@ -71,8 +93,21 @@ jobs:
         with:
           workspaces: src-tauri
           cache-on-failure: true
+      # Só a versão publicada e o disparo manual, que serve de ensaio, são assinados.
       - name: Gerar instaladores
-        run: npx --yes @tauri-apps/cli@2 build
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* || "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            if grep -q '"pubkey": ""' src-tauri/tauri.conf.json || [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+              echo "falta a chave de assinatura: veja 'Chave das atualizações' no CONTRIBUTING.md"; exit 1
+            fi
+            npx --yes @tauri-apps/cli@2 build --config src-tauri/tauri.publicar.json
+          else
+            npx --yes @tauri-apps/cli@2 build
+          fi
 
       - name: Instalar, abrir e desinstalar (Windows)
         if: runner.os == 'Windows'
@@ -130,9 +165,10 @@ jobs:
             src-tauri/target/release/bundle/nsis/*.exe
             src-tauri/target/release/bundle/deb/*.deb
             src-tauri/target/release/bundle/rpm/*.rpm
+            src-tauri/target/release/bundle/*/*.sig
 
   publicar:
-    needs: [testes, pacotes]
+    needs: [testes, atualizacao, pacotes]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
@@ -150,4 +186,5 @@ jobs:
           grep -q "\"version\": \"$versao\"" src-tauri/tauri.conf.json || { echo "a tag não bate com a versão do app"; exit 1; }
           awk -v v="## $versao" '$0 ~ "^## " {p = index($0, v) == 1; next} p' CHANGELOG.md > notas.md
           test -s notas.md
-          find baixados -type f -print0 | xargs -0 gh release create "$GITHUB_REF_NAME" --title "PokeIdle MultiDeck $versao" --notes-file notas.md
+          python3 scripts/latest_json.py "$versao" notas.md baixados > latest.json
+          find baixados latest.json -type f ! -name '*.sig' -print0 | xargs -0 gh release create "$GITHUB_REF_NAME" --title "PokeIdle MultiDeck $versao" --notes-file notas.md
