@@ -1,5 +1,6 @@
 //! Lógica pura do app (sem Tauri/WebView2), para que `cargo test -p pokeidle-core`
 //! rode em segundos e sem abrir janela.
+pub mod hunts;
 pub mod parser;
 pub mod watchdog;
 pub mod process;

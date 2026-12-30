@@ -35,7 +35,7 @@ A cópia de desenvolvimento usa **a mesma pasta de dados** do app instalado, com
 | `ui/` | Interface: HTML, CSS e JavaScript puros, sem etapa de compilação |
 | `src-tauri/src/lib.rs` | Janela, contas, organização da tela, bandeja e comandos da interface |
 | `src-tauri/src/platform/` | Tudo o que muda entre Windows e Linux, com as mesmas funções nos dois |
-| `src-tauri/core/` | Regras sem janela: leitura do HUD, alertas e medidor de memória |
+| `src-tauri/core/` | Regras sem janela: leitura do HUD, rendimento por hunt, alertas e medidor de memória |
 | `scripts/latest_json.py` | Gera o arquivo que o app consulta para achar versões novas |
 | `tests/e2e/` | Teste do app de verdade com quatro contas |
 | `.github/workflows/` | Testes, instaladores e publicação |

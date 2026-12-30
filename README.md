@@ -26,6 +26,7 @@ Inspirado em ferramentas que aparecem em lives de streamers.
 - **4 contas separadas.** Cada uma tem o próprio login, como se fossem quatro navegadores diferentes.
 - **5 formas de organizar a tela.** Uma conta, duas lado a lado, duas empilhadas, quatro em grade, ou uma grande com três ao lado.
 - **Painel único.** XP/h, lucro/h, abates/h, nível, hunt e suprimentos de todas as contas.
+- **Rendimento por hunt.** Mede quanto cada hunt rendeu de verdade e guarda o histórico de 30 dias.
 - **Alertas** na área de trabalho e, se você quiser, no Discord.
 - **Stand-by automático.** Só as contas na tela são desenhadas. As outras continuam conectadas, gastando bem menos processador.
 - **Fica na bandeja.** Fechar no `X` esconde a janela, e as contas continuam.
@@ -165,6 +166,20 @@ O GNOME não mostra ícones de bandeja sem uma extensão. Abra o app de novo pel
 <summary><b>O jogo ficou com menos animações. É normal?</b></summary>
 
 Sim. A opção **Reduzir animações** vem ligada para deixar o jogo mais fluido. Você pode desligá-la nas configurações. No Windows, a mudança vale ao reabrir o app.
+</details>
+
+<details>
+<summary><b>Como o app mede o rendimento de cada hunt?</b></summary>
+
+Com o **Modo Economia** ligado no jogo, ou com o painel **Sessão** aberto, o app soma o que XP, lucro e abates aumentam entre uma leitura e outra. O resultado aparece no **📊 Painel**, para a conta em foco.
+
+- Trocar de hunt ou de Pokemon começa outra medida. O número por hora que o jogo mostra não faz isso: ele mistura todas as hunts da sessão.
+- O XP/h é ajustado para o bônus de XP que você tem agora, então um boost não favorece uma hunt.
+- Se a equipe cai e volta do Centro em até 3 minutos, esse tempo conta como custo da hunt. O XP perdido na queda não entra, porque o jogo não o mostra no Modo Economia.
+- O lucro é o do jogo: desconta bolas, poções e Revives, e não soma a venda dos capturados.
+- Menos de 30 minutos aparece como **medindo**, até 1 hora como **indício**, e a partir daí como **confiável**.
+
+O app só mostra os números. Quem escolhe e troca a hunt é você, no jogo.
 </details>
 
 ## Como funciona por dentro

@@ -24,6 +24,30 @@ pub struct SlotTelemetry {
     pub is_reconnecting: bool,
     pub is_blank: bool,
     pub is_login: bool,
+    /// Totais da sessão do jogo, de onde sai o rendimento de cada hunt.
+    pub meter: Option<MeterReading>,
+}
+
+/// O que é preciso para medir uma hunt. Só existe quando o quadro da sessão está completo.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct MeterReading {
+    pub place: Place,
+    /// Pokemon em campo; vazio quando não deu para ler.
+    pub pokemon: String,
+    /// Bônus de XP do treinador, em %.
+    pub xp_bonus: f64,
+    pub xp: u64,
+    pub coins: i64,
+    pub kills: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub enum Place {
+    Hunt { name: String, level: u32 },
+    /// Centro Pokemon, para onde a equipe volta quando cai.
+    Center,
+    /// Boss, Safari, Torre, casa: rendem na sessão, mas não são hunt.
+    Other,
 }
 
 fn parse_pt_number(raw: &str) -> u64 {
@@ -44,6 +68,70 @@ fn parse_pt_number(raw: &str) -> u64 {
 enum Banner {
     Conflict,
     Reconnecting,
+}
+
+/// "-69.253" e "−69.253" viram -69253.
+fn parse_pt_signed(raw: &str) -> i64 {
+    let value = parse_pt_number(raw) as i64;
+    if raw.starts_with(['-', '−']) { -value } else { value }
+}
+
+/// Primeira linha "Larvitar · nível 290" ou "Dragonite · Outland 2 · nível 290". Só aceita os
+/// caracteres de nomes de Pokemon, porque o texto da página inclui o que outros escrevem no chat.
+fn find_hunt(text: &str) -> Option<(String, u32)> {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| {
+        Regex::new(r"(?im)^[ \t]*(?:MODO ECONOMIA[ \t]+)?([A-Za-zÀ-ÿ0-9\-'’.:♀♂ ]{2,28}(?:·[A-Za-zÀ-ÿ0-9 ]{2,20})?)[ \t]*[·•][ \t]*n[ií]vel[ \t]*(\d+)[ \t]*$").unwrap()
+    });
+    let cap = re.captures(text)?;
+    Some((cap[1].trim().to_string(), cap[2].parse().ok()?))
+}
+
+/// O cartão do Pokemon em campo é o único que mostra "poder". O nome vem antes, junto do nível.
+fn find_active_pokemon(text: &str) -> String {
+    static RE_POWER: OnceLock<Regex> = OnceLock::new();
+    static RE_NAME: OnceLock<Regex> = OnceLock::new();
+    let re_power = RE_POWER.get_or_init(|| Regex::new(r"(?m)\bpoder [\d.]+[ \t]*$").unwrap());
+    let re_name = RE_NAME.get_or_init(|| Regex::new(r"(?m)^(\S[^\n]*?)\s+Nv[ \t]*\d+").unwrap());
+    let Some(power) = re_power.find(text) else {
+        return String::new();
+    };
+    re_name.captures_iter(&text[..power.start()]).last().map(|c| c[1].to_string()).unwrap_or_default()
+}
+
+fn read_meter(text: &str) -> Option<MeterReading> {
+    static RE_BONUS: OnceLock<Regex> = OnceLock::new();
+    static RE_XP: OnceLock<Regex> = OnceLock::new();
+    static RE_COINS: OnceLock<Regex> = OnceLock::new();
+    static RE_KILLS: OnceLock<Regex> = OnceLock::new();
+    let first = |cell: &'static OnceLock<Regex>, pattern: &str| {
+        let re = cell.get_or_init(|| Regex::new(pattern).unwrap());
+        re.captures(text).map(|c| c[1].to_string())
+    };
+
+    // Com bônus diferentes para treinador e Pokemon, o do treinador vem primeiro.
+    let bonus = first(&RE_BONUS, r"(?i)\bXP\s+\+([\d.]+(?:,\d+)?)\s*%")?;
+    let xp = first(&RE_XP, r"(?i)XP\s+TREINADOR\s+([\d.]+)\s+[\d.]+\s*/h")?;
+    let coins = first(&RE_COINS, r"(?i)LUCRO\s+L[IÍ]QUIDO\s+([-−]?[\d.]+)\s+[-−]?[\d.]+\s*/h")?;
+    // "ABATES" no Modo Economia e "Pokemon abatidos" no painel Sessão.
+    let kills = first(&RE_KILLS, r"(?i)ABAT(?:ES|IDOS)\s+([\d.]+)\s+[\d.]+\s*/h")?;
+
+    let place = if text.lines().any(|l| l.trim().starts_with("Centro Pokemon ·")) {
+        Place::Center
+    } else {
+        match find_hunt(text) {
+            Some((name, level)) => Place::Hunt { name, level },
+            None => Place::Other,
+        }
+    };
+    Some(MeterReading {
+        place,
+        pokemon: find_active_pokemon(text),
+        xp_bonus: bonus.replace('.', "").replace(',', ".").parse().ok()?,
+        xp: parse_pt_number(&xp),
+        coins: parse_pt_signed(&coins),
+        kills: parse_pt_number(&kills),
+    })
 }
 
 /// Procura os avisos do próprio jogo linha a linha. O texto da página inclui o chat,
@@ -97,6 +185,7 @@ pub fn parse_hud_snapshot(slot_id: u8, title: &str, body: &str) -> SlotTelemetry
         is_reconnecting: false,
         is_blank: false,
         is_login: false,
+        meter: None,
     };
 
     if trimmed.len() < 20 {
@@ -148,14 +237,8 @@ pub fn parse_hud_snapshot(slot_id: u8, title: &str, body: &str) -> SlotTelemetry
     }
 
     // Hunt name (e.g. "MODO ECONOMIA\nLarvitar · nível 290" or "Larvitar · nível 290")
-    static RE_HUNT: OnceLock<Regex> = OnceLock::new();
-    let re_hunt = RE_HUNT.get_or_init(|| Regex::new(r"(?i)([A-Za-zÀ-ÿ0-9\- ]{2,28})[ \t]*[·•][ \t]*n[ií]vel[ \t]*\d+").unwrap());
-    if let Some(cap) = re_hunt.captures(trimmed) {
-        let mut h = cap[1].trim().to_string();
-        if let Some(stripped) = h.strip_prefix("MODO ECONOMIA") {
-            h = stripped.trim().to_string();
-        }
-        t.hunt = h;
+    if let Some((name, _)) = find_hunt(trimmed) {
+        t.hunt = name;
     } else if title.contains('·') {
         if let Some(part) = title.split('·').nth(1) {
             t.hunt = part.trim().to_string();
@@ -220,6 +303,7 @@ pub fn parse_hud_snapshot(slot_id: u8, title: &str, body: &str) -> SlotTelemetry
     }
 
     if !t.is_conflict && !t.is_reconnecting && !t.is_login && !t.is_blank {
+        t.meter = read_meter(trimmed);
         if !t.hunt.is_empty() {
             t.status_text = format!("Em {}", t.hunt);
         } else {
@@ -275,6 +359,54 @@ Revives
         assert_eq!(t.pokeballs, Some(48));
         assert_eq!(t.potions, Some(2));
         assert_eq!(t.revives, Some(44));
+    }
+
+    /// Texto que o jogo mostra no Modo Economia (versão 1.595), com o cartão da equipe antes.
+    const ECONOMIA: &str = "_kenai\nNv 407\nEQUIPE\ni\nTyranitar Nv 350\nPEDRA\nSOMBRIO\npoder 12.345\n\
+        1200 / 2000\n123 / 456 xp\nGengar Nv300\ni\nMr. Mime Nv120\ni\nPokedex\nMODO ECONOMIA\n\
+        Dragonite · Outland 2 · nível 290\nLIGAR A CENA\nSESSÃO\nXP\n+1.348,3%\n+200%\n7:56\ncaçando\n\
+        COPIAR\nRESET\nXP TREINADOR\n9.243.588\n69.873.525/h\nNv 408 em 1 h 2 min\nXP POKEMON\n4.000.000\n\
+        30.000.000/h\nLUCRO LÍQUIDO\n-69.253\n-523.493/h\n−80.000 em gastos\nABATES\n67\n506/h\n\
+        um a cada 7 s\nCAPTURAS\n2\n15/h\nAUTOMAÇÕES\n";
+
+    #[test]
+    fn reads_what_is_needed_to_measure_a_hunt() {
+        let t = parse_hud_snapshot(1, "", ECONOMIA);
+        assert_eq!(t.hunt, "Dragonite · Outland 2");
+        let m = t.meter.unwrap();
+        assert_eq!(m.place, Place::Hunt { name: "Dragonite · Outland 2".into(), level: 290 });
+        assert_eq!(m.pokemon, "Tyranitar");
+        assert_eq!(m.xp_bonus, 1348.3);
+        assert_eq!((m.xp, m.coins, m.kills), (9_243_588, -69_253, 67));
+    }
+
+    #[test]
+    fn reads_the_session_panel_too() {
+        let sessao = "_kenai\nNv 407\nMr. Mime Nv 120\npoder 900\nLarvitar · nível 290\nSESSÃO\nCOPIAR\nRESET\nXP\n+50%\n\
+            TREINADOR\nXP treinador\n9.243.588\n69.873.525/h\nXP pokemon\n4.000.000\n30.000.000/h\nGold\n149.253\n\
+            1.100.000/h\nPokemon abatidos\n67\n506/h\nCapturas\n2\nCUSTOS\nGold gasto\n−80.000\n600.000/h\n\
+            Lucro líquido\n69.253\n523.493/h\n";
+        let m = parse_hud_snapshot(1, "", sessao).meter.unwrap();
+        assert_eq!((m.xp, m.coins, m.kills, m.xp_bonus), (9_243_588, 69_253, 67, 50.0));
+        assert_eq!(m.pokemon, "Mr. Mime");
+    }
+
+    #[test]
+    fn center_and_arenas_are_not_hunts() {
+        let em = |lugar: &str| {
+            let texto = ECONOMIA.replace("Dragonite · Outland 2 · nível 290", lugar);
+            // Uma mensagem de outro jogador não pode virar hunt.
+            parse_hud_snapshot(1, "", &format!("{texto}09:33 fulano [12]: Larvitar · nível 290\n")).meter.unwrap().place
+        };
+        assert_eq!(em("Centro Pokemon · Cerulean"), Place::Center);
+        assert_eq!(em("Arena · Mewtwo · Nv 500"), Place::Other);
+        assert_eq!(em("Safari · ⏱ 12:30 · 4 capturas"), Place::Other);
+    }
+
+    #[test]
+    fn no_measurement_while_the_account_is_not_playing() {
+        assert!(parse_hud_snapshot(1, "", &format!("{ECONOMIA}Sem conexão\n")).meter.is_none());
+        assert!(parse_hud_snapshot(1, "", "_kenai\nNv 407\nLarvitar · nível 290\n").meter.is_none());
     }
 
     #[test]

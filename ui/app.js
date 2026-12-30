@@ -38,6 +38,8 @@ const state = {
     potions: null,
     revives: null,
     alertFlag: null,
+    measuring: false, // o jogo mostra os totais que o app precisa para medir a hunt
+    hunts: [],
   })),
   events: [],
   config: null,
@@ -302,6 +304,8 @@ function renderDashboard() {
   $("barTotalCoins").textContent = `Lucro/h: ${fmtCompact(totalCoins)}`;
   $("barActiveSlots").textContent = `Contas: ${active}/4`;
 
+  renderHunts();
+
   const evList = $("eventsList");
   if (!state.events.length) {
     evList.innerHTML = `<div class="empty-note">Nenhum alerta registrado ainda.</div>`;
@@ -320,6 +324,55 @@ function renderDashboard() {
     const icon = latest.level === "err" ? "🔴" : latest.level === "warn" ? "🟡" : "🟢";
     $("barLastAlert").textContent = `${icon} [S${latest.slot_id}] ${latest.message}`;
   }
+}
+
+const HUNT_CONFIDENCE = {
+  measuring: ["medindo", "Menos de 30 minutos medidos: a sorte ainda pesa muito"],
+  hint: ["indício", "De 30 minutos a 1 hora medidos"],
+  reliable: ["confiável", "1 hora ou mais medida"],
+};
+
+function fmtDuration(secs) {
+  const min = Math.floor(secs / 60);
+  return min < 60 ? `${min}min` : `${Math.floor(min / 60)}h ${String(min % 60).padStart(2, "0")}min`;
+}
+
+function fmtSigned(n) {
+  return n < 0 ? `-${fmtCompact(-n)}` : fmtCompact(n);
+}
+
+async function loadHunts(s) {
+  if (!s.trainer) return;
+  s.hunts = await invoke("get_hunts", { trainer: s.trainer });
+  if (s.id === state.focusedSlot) renderHunts();
+}
+
+// Os nomes vêm da página do jogo: entram só como texto, nunca como HTML.
+function renderHunts() {
+  const s = state.slots[state.focusedSlot - 1];
+  $("huntsAccount").textContent = slotDisplayName(s);
+  const el = (cls, text) => Object.assign(document.createElement("span"), { className: cls, textContent: text });
+  const rows = s.hunts.map((h) => {
+    const row = document.createElement("div");
+    row.className = "hunt-item";
+    const exits = h.exits ? ` · ${h.exits === 1 ? "1 volta" : `${h.exits} voltas`} do Centro` : "";
+    row.append(
+      el("hunt-name", `${h.hunt} Nv ${h.level}`),
+      el("hunt-xp", `${fmtCompact(h.xp_per_hour).replace("/h", "")} XP/h`),
+      el("hunt-detail", h.pokemon ? `com ${h.pokemon}` : ""),
+      el("hunt-detail", `${fmtSigned(h.coins_per_hour).replace("/h", "")} Coins/h`),
+      el("hunt-detail", `${fmtDuration(h.secs)}${exits}`),
+      el(`hunt-confidence ${h.confidence}`, HUNT_CONFIDENCE[h.confidence][0])
+    );
+    row.lastChild.title = HUNT_CONFIDENCE[h.confidence][1];
+    return row;
+  });
+  if (s.running && !s.measuring) {
+    rows.unshift(el("empty-note", "Para medir, ligue o Modo Economia no jogo ou deixe o painel Sessão aberto."));
+  } else if (!rows.length) {
+    rows.push(el("empty-note", s.running ? "Medindo. O primeiro resultado aparece em cerca de 1 minuto de hunt." : "Ligue a conta para ver as hunts medidas."));
+  }
+  $("huntsList").replaceChildren(...rows);
 }
 
 function renderDrawersAndButtons() {
@@ -679,12 +732,14 @@ async function init() {
     s.pokeballs = payload.pokeballs;
     s.potions = payload.potions;
     s.revives = payload.revives;
+    s.measuring = !!payload.meter;
     // Tela vazia, queda ou login não dizem se havia hunt: vale a última leitura boa.
     if (!payload.is_blank && !payload.is_reconnecting && !payload.is_conflict && !payload.is_login) s.hunting = payload.xp_visible;
     saveSession();
     renderSlotsBar();
     renderFocusBar();
     renderDashboard();
+    loadHunts(s);
   });
 
   await listen("slot-alert", ({ payload }) => {
