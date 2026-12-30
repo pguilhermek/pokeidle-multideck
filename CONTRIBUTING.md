@@ -36,6 +36,7 @@ A cópia de desenvolvimento usa **a mesma pasta de dados** do app instalado, com
 | `src-tauri/src/lib.rs` | Janela, contas, organização da tela, bandeja e comandos da interface |
 | `src-tauri/src/platform/` | Tudo o que muda entre Windows e Linux, com as mesmas funções nos dois |
 | `src-tauri/core/` | Regras sem janela: leitura do HUD, alertas e medidor de memória |
+| `scripts/latest_json.py` | Gera o arquivo que o app consulta para achar versões novas |
 | `tests/e2e/` | Teste do app de verdade com quatro contas |
 | `.github/workflows/` | Testes, instaladores e publicação |
 
@@ -57,7 +58,19 @@ O segundo teste compila uma cópia separada, com dados próprios, e abre quatro 
 - No Wayland, deixe a tela desbloqueada: bloqueada, nada é desenhado.
 - Para testar no X11: `GDK_BACKEND=x11 python3 tests/e2e/run.py`.
 
-O GitHub roda os dois testes no Windows e no Linux a cada envio para a `main` e em cada pull request.
+O `tests/e2e/atualizacao.py` instala uma versão e a atualiza para outra. Ele troca o app instalado na máquina, então só roda no GitHub.
+
+O GitHub roda todos os testes no Windows e no Linux a cada envio para a `main` e em cada pull request.
+
+## Chave das atualizações
+
+O app só instala uma atualização assinada com a chave do projeto. Isso é feito uma vez:
+
+1. Gere o par de chaves, com uma senha: `npx @tauri-apps/cli@2 signer generate -w ~/.tauri/pokeidle-multideck.key`
+2. Copie o conteúdo de `~/.tauri/pokeidle-multideck.key.pub` para `plugins.updater.pubkey` em `src-tauri/tauri.conf.json`.
+3. No GitHub, em *Settings → Secrets and variables → Actions*, crie `TAURI_SIGNING_PRIVATE_KEY`, com o conteúdo do arquivo `.key`, e `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, com a senha.
+
+**Guarde uma cópia do arquivo `.key` e da senha fora do computador, e nunca os envie ao Git.** Sem eles, os apps já instalados não aceitam mais nenhuma versão nova.
 
 ## Publicar uma versão
 
@@ -70,4 +83,4 @@ O GitHub roda os dois testes no Windows e no Linux a cada envio para a `main` e 
    git push origin v0.2.0
    ```
 
-O GitHub repete os testes, gera os instaladores, instala e abre cada um, e só então publica.
+O GitHub repete os testes, gera e assina os instaladores, instala e abre cada um, e só então publica. O `latest.json` publicado junto é o que faz os apps instalados perceberem a versão nova.

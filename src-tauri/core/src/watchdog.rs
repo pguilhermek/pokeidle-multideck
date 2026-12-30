@@ -6,6 +6,8 @@ use std::time::Instant;
 const STUCK_RELOAD_SECS: u64 = 60;
 const DISCONNECT_ALERT_SECS: u64 = 20;
 const RELOAD_COOLDOWN_SECS: u64 = 180;
+/// Tempo para uma conta reaberta voltar a mostrar a hunt.
+const HUNT_BACK_SECS: u64 = 120;
 
 #[derive(Debug, Clone)]
 pub struct WatchdogSettings {
@@ -46,6 +48,8 @@ pub struct WatchdogSlot {
     last_alerts: HashMap<&'static str, Instant>,
     /// Leitura mais antiga pedida à página que ainda não teve resposta.
     waiting_since: Option<Instant>,
+    /// A conta foi reaberta e caçava antes de o app fechar.
+    hunt_expected_since: Option<Instant>,
 }
 
 impl WatchdogSlot {
@@ -70,6 +74,11 @@ impl WatchdogSlot {
             self.waiting_since = None;
         }
         ready
+    }
+
+    /// Chamar ao reabrir uma conta que estava caçando.
+    pub fn expect_hunt(&mut self, now: Instant) {
+        self.hunt_expected_since = Some(now);
     }
 
     /// Chamar toda vez que uma leitura é pedida à página.
@@ -183,7 +192,22 @@ impl WatchdogSlot {
             }
         }
 
-        // 3. Suprimentos baixos
+        // 3. Conta reaberta que não voltou a caçar: só avisa, porque clicar no jogo é proibido.
+        if let Some(since) = self.hunt_expected_since {
+            if t.xp_visible || t.is_conflict {
+                self.hunt_expected_since = None;
+            } else if !t.is_blank && !t.is_reconnecting && now.duration_since(since).as_secs() >= HUNT_BACK_SECS {
+                self.hunt_expected_since = None;
+                let reason = if t.is_login { "pediu login de novo" } else { "não voltou para a hunt" };
+                d.alert(
+                    "warn",
+                    format!("🎯 Hunt não voltou ({name})"),
+                    format!("Slot {slot} ({name}) {reason} depois de reabrir. Confira a conta."),
+                );
+            }
+        }
+
+        // 4. Suprimentos baixos
         let supplies = [
             ("low_potions", t.potions, cfg.min_potions, "🧪 Poções baixas", "poções"),
             ("low_balls", t.pokeballs, cfg.min_pokeballs, "🔴 Pokébolas baixas", "pokébolas"),
@@ -320,6 +344,26 @@ mod tests {
         assert!(feed(&mut w, HUD, t0 + secs(299)).alerts.is_empty());
         let d = feed(&mut w, HUD, t0 + secs(300));
         assert!(d.alerts[0].title.contains("Produção parada"));
+    }
+
+    #[test]
+    fn conta_reaberta_avisa_se_a_hunt_nao_voltar() {
+        let center = "_kenai\nNv 407\nCentro Pokémon\nEquipe\nAutomações\n";
+        let t0 = Instant::now();
+
+        let mut w = WatchdogSlot::default();
+        w.expect_hunt(t0);
+        assert!(feed(&mut w, center, t0 + secs(119)).alerts.is_empty());
+        assert!(feed(&mut w, center, t0 + secs(120)).alerts[0].title.contains("Hunt não voltou"));
+        assert!(feed(&mut w, center, t0 + secs(900)).alerts.is_empty()); // uma vez só
+
+        let mut w = WatchdogSlot::default();
+        w.expect_hunt(t0);
+        feed(&mut w, HUD, t0 + secs(10));
+        assert!(feed(&mut w, center, t0 + secs(300)).alerts.is_empty());
+
+        // Conta ligada à mão, sem hunt anterior, não gera aviso.
+        assert!(feed(&mut WatchdogSlot::default(), center, t0 + secs(300)).alerts.is_empty());
     }
 
     #[test]

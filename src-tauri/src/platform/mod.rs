@@ -29,6 +29,13 @@ pub struct Features {
     pub reduce_animations_on_restart: bool,
 }
 
+/// No Windows, quando dá certo, o app já terminou antes de alguém ler este resultado.
+#[cfg_attr(windows, allow(dead_code))]
+pub enum InstallOutcome {
+    Installed,
+    Failed(String),
+}
+
 /// Leitura somente de texto: nunca altera a página nem simula cliques.
 const PAGE_TEXT_SCRIPT: &str = r#"(() => JSON.stringify({
     title: document.title || "",

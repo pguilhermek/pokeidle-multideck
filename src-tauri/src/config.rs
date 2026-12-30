@@ -12,6 +12,8 @@ pub struct AppConfig {
     /// Pede às páginas para reduzir animações decorativas.
     pub reduce_animations: bool,
     pub start_muted: bool,
+    /// Ao abrir o app, religa as contas que estavam ligadas.
+    pub reopen_accounts: bool,
     pub poll_seconds: u64,
     pub alert_conflict: bool,
     pub alert_disconnect: bool,
@@ -32,6 +34,7 @@ impl Default for AppConfig {
             low_memory_default: true,
             reduce_animations: true,
             start_muted: false,
+            reopen_accounts: true,
             poll_seconds: 10,
             alert_conflict: true,
             alert_disconnect: true,
@@ -44,6 +47,38 @@ impl Default for AppConfig {
             discord_webhook_url: String::new(),
             nicknames: vec![String::new(); 4],
         }
+    }
+}
+
+/// Como o app estava, para voltar igual depois de fechar ou atualizar. Fica fora do
+/// `config.json` porque muda o tempo todo, e um erro aqui não pode custar as configurações.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Session {
+    pub layout: String,
+    pub focused_slot: u8,
+    pub accounts: [SessionAccount; 4],
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SessionAccount {
+    pub open: bool,
+    /// O quadro de XP estava na tela, ou seja, havia uma hunt em andamento.
+    pub hunting: bool,
+    pub muted: bool,
+    pub zoom: f64,
+}
+
+impl Default for SessionAccount {
+    fn default() -> Self {
+        Self { open: false, hunting: false, muted: false, zoom: 1.0 }
+    }
+}
+
+impl Default for Session {
+    fn default() -> Self {
+        Self { layout: "1x1".into(), focused_slot: 1, accounts: Default::default() }
     }
 }
 
@@ -94,6 +129,25 @@ pub fn profile_dir(name: &str) -> PathBuf {
 
 fn config_path() -> PathBuf {
     app_data_root().join("config.json")
+}
+
+fn session_path() -> PathBuf {
+    app_data_root().join("session.json")
+}
+
+pub fn load_session() -> Session {
+    fs::read_to_string(session_path())
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default()
+}
+
+/// Grava em outro arquivo e troca, para uma queda de energia não deixar o arquivo pela metade.
+pub fn save_session(session: &Session) -> Result<(), String> {
+    let path = session_path();
+    let temp = path.with_extension("tmp");
+    let json = serde_json::to_string(session).map_err(|e| e.to_string())?;
+    fs::write(&temp, json).and_then(|_| fs::rename(&temp, &path)).map_err(|e| e.to_string())
 }
 
 pub fn load_config() -> AppConfig {

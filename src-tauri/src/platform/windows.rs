@@ -1,10 +1,13 @@
-use super::{Features, SystemStats, PAGE_TEXT_SCRIPT};
+use super::{Features, InstallOutcome, SystemStats, PAGE_TEXT_SCRIPT};
 use crate::config::AppConfig;
 use pokeidle_core::process::tree_of;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::OnceLock;
-use tauri::{Webview, Window};
+use std::time::Duration;
+use tauri::utils::{config::BundleType, platform::bundle_type};
+use tauri::{AppHandle, Manager, Webview, Window};
+use tauri_plugin_updater::Update;
 use webview2_com::ExecuteScriptCompletedHandler;
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     ICoreWebView2_19, ICoreWebView2_8, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
@@ -137,6 +140,33 @@ pub fn notify(title: &str, body: &str) {
             .creation_flags(CREATE_NO_WINDOW)
             .output();
     });
+}
+
+/// Só a cópia instalada sabe se atualizar; uma feita com `cargo run` não.
+pub fn can_update() -> bool {
+    matches!(bundle_type(), Some(BundleType::Nsis))
+}
+
+/// O instalador precisa do app fechado, e o `install` encerra o processo assim que o abre.
+pub fn install_update(app: &AppHandle, update: &Update, bytes: &[u8], reopen: bool) -> InstallOutcome {
+    // Fecha as páginas antes, com folga, para o WebView2 gravar os logins no disco.
+    for (label, wv) in app.webviews() {
+        if label != "shell" {
+            let _ = wv.close();
+        }
+    }
+    std::thread::sleep(Duration::from_millis(1500));
+    match update.clone().restart_after_install(reopen).install(bytes) {
+        Ok(()) => InstallOutcome::Installed,
+        Err(e) => {
+            eprintln!("Atualização: {e}");
+            // As contas já foram fechadas; reabrir o app as traz de volta na mesma versão.
+            if reopen {
+                app.restart();
+            }
+            InstallOutcome::Failed(e.to_string())
+        }
+    }
 }
 
 fn parent_pids() -> HashMap<u32, u32> {

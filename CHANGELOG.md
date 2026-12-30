@@ -1,5 +1,16 @@
 # Versões
 
+## 0.1.1
+
+- O app procura versões novas ao abrir e a cada 4 horas, baixa com as contas rodando e avisa quando está pronta. Você escolhe entre atualizar agora ou ao fechar. Ele nunca reinicia sozinho.
+- Botão **Procurar atualizações** em ⚙️ Configurações.
+- Ao abrir, o app religa as contas que estavam ligadas, com a mesma organização de tela, som e zoom. Dá para desligar nas configurações.
+- Aviso quando uma conta reaberta não volta para a hunt em 2 minutos.
+
+**Quem tem a 0.1.0** precisa instalar esta versão manualmente, uma única vez. Os logins e as configurações continuam.
+
+**No Linux,** o sistema pede a senha do computador a cada atualização.
+
 ## 0.1.0
 
 Primeira versão, para Windows e Linux.

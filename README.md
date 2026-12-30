@@ -30,6 +30,8 @@ Inspirado em ferramentas que aparecem em lives de streamers.
 - **Stand-by automático.** Só as contas na tela são desenhadas. As outras continuam conectadas, gastando bem menos processador.
 - **Fica na bandeja.** Fechar no `X` esconde a janela, e as contas continuam.
 - **Controles por conta.** Som, zoom, recarregar, apelido e ligar ou desligar.
+- **Volta como estava.** Ao abrir, religa as contas que estavam ligadas.
+- **Atualização dentro do app.** Baixa em segundo plano e só instala quando você mandar.
 - **Lives.** Twitch ou Kick em um painel lateral.
 - **Modo privacidade.** Esconde os nomes das contas na interface do app, útil para quem transmite.
 
@@ -82,6 +84,14 @@ Cada versão só é publicada depois de os pacotes serem instalados e abertos au
 
 > **Para gastar menos,** use `1×1` ou deixe o app na bandeja. Cada conta visível custa processador e placa de vídeo.
 
+### Atualizar
+
+O app procura versões novas ao abrir e a cada 4 horas. Para procurar na hora, use **⚙️ Configurações → Procurar atualizações**.
+
+O download acontece com as contas rodando. Quando termina, aparece um botão verde na barra de baixo, e você escolhe **Atualizar agora** ou **Instalar quando eu fechar**. O jogo só rende com a página aberta, então atualizar causa uma pausa curta. Prefira não fazer isso no meio de um boss.
+
+No Linux, o sistema pede a senha do computador. Quem tem a versão 0.1.0 precisa instalar a 0.1.1 manualmente uma vez.
+
 ### Alertas
 
 | Alerta | Quando aparece |
@@ -90,6 +100,7 @@ Cada versão só é publicada depois de os pacotes serem instalados e abertos au
 | Conexão instável | A conta está reconectando ou com a tela vazia há 20 segundos. |
 | Página recarregada | A página ficou travada por 60 segundos e o app a recarregou. |
 | Produção parada | A conta está há 5 minutos sem ganhar XP. |
+| Hunt não voltou | Uma conta que estava caçando foi reaberta e, em 2 minutos, não voltou para a hunt. |
 | Suprimentos baixos | Menos de 5 poções, 10 Pokébolas ou 5 revives. |
 
 Os tempos e quantidades de produção parada e suprimentos podem ser mudados em **⚙️ Configurações**. Lá também dá para desligar o recarregamento automático e os avisos de conexão.
@@ -115,7 +126,7 @@ A memória não cai muito no stand-by porque a página precisa continuar carrega
 - **Tudo fica no seu computador**, em uma pasta do seu usuário:
   - Windows: `%APPDATA%\PokeIdleMulti`
   - Linux: `~/.local/share/pokeidle-multideck`
-- **O app não coleta nem envia dados para o autor.** Ele abre o pokeidle.io, a Twitch ou o Kick quando você usa as lives, e o Discord quando você configura um webhook. Esses sites têm as próprias regras de privacidade.
+- **O app não coleta nem envia dados para o autor.** Ele consulta o GitHub para saber se há versão nova. Também abre o pokeidle.io, a Twitch ou o Kick quando você usa as lives, e o Discord quando você configura um webhook. Esses sites têm as próprias regras de privacidade.
 - **Não compartilhe essa pasta.** Ela contém as suas sessões e o webhook. Apagar a pasta remove os logins e as configurações.
 
 ## Dúvidas

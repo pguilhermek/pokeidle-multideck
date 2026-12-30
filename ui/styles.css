@@ -799,3 +799,46 @@ html, body {
 body.privacy-mode .sensitive {
   filter: blur(5px);
 }
+
+/* Atualizações */
+.update-btn {
+  background: var(--green);
+  border-color: var(--green);
+  color: #06230f;
+  font-weight: 700;
+}
+
+.update-text {
+  flex: 1;
+}
+
+.mini-modal-box.update-box {
+  width: 460px;
+  max-width: calc(100vw - 40px);
+}
+
+.update-box p {
+  margin: 0;
+  font-size: 12px;
+}
+
+.update-notes {
+  max-height: 180px;
+  overflow: auto;
+  margin: 0;
+  padding: 8px;
+  white-space: pre-wrap;
+  font: inherit;
+  font-size: 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.update-error {
+  color: var(--amber);
+}
+
+.update-error:empty {
+  display: none;
+}
