@@ -26,7 +26,7 @@ Inspirado em ferramentas que aparecem em lives de streamers.
 - **4 contas separadas.** Cada uma tem o próprio login, como se fossem quatro navegadores diferentes.
 - **5 formas de organizar a tela.** Uma conta, duas lado a lado, duas empilhadas, quatro em grade, ou uma grande com três ao lado.
 - **Painel único.** XP/h, lucro/h, abates/h, nível, hunt e suprimentos de todas as contas.
-- **Rendimento por hunt.** Mede quanto cada hunt rendeu de verdade e guarda o histórico de 30 dias.
+- **HxH, a comparação de hunts.** Mede a hunt atual em 3 hordas, calcula na hora quanto as outras rendem com o mesmo Pokemon e recomenda ficar, trocar ou testar outra.
 - **Alertas** na área de trabalho e, se você quiser, no Discord.
 - **Stand-by automático.** Só as contas na tela são desenhadas. As outras continuam conectadas, gastando bem menos processador.
 - **Fica na bandeja.** Fechar no `X` esconde a janela, e as contas continuam.
@@ -103,8 +103,9 @@ No Linux, o sistema pede a senha do computador. Quem tem a versão 0.1.0 precisa
 | Produção parada | A conta está há 5 minutos sem ganhar XP. |
 | Hunt não voltou | Uma conta que estava caçando foi reaberta e, em 2 minutos, não voltou para a hunt. |
 | Suprimentos baixos | Menos de 5 poções, 10 Pokébolas ou 5 revives. |
+| Outra hunt rende mais | Uma hunt medida ou calculada com o mesmo Pokemon rende mais que a atual, além da margem de erro. O app só recomenda, não troca. |
 
-Os tempos e quantidades de produção parada e suprimentos podem ser mudados em **⚙️ Configurações**. Lá também dá para desligar o recarregamento automático e os avisos de conexão.
+Os tempos e quantidades de produção parada e suprimentos podem ser mudados em **⚙️ Configurações**. Lá também dá para desligar o recarregamento automático e os avisos de conexão e de hunt.
 
 ![Tela de configurações, com opções de desempenho, alertas e Discord](docs/imagens/configuracoes.png)
 
@@ -177,9 +178,26 @@ Com o **Modo Economia** ligado no jogo, ou com o painel **Sessão** aberto, o ap
 - O XP/h é ajustado para o bônus de XP que você tem agora, então um boost não favorece uma hunt.
 - Se a equipe cai e volta do Centro em até 3 minutos, esse tempo conta como custo da hunt. O XP perdido na queda não entra, porque o jogo não o mostra no Modo Economia.
 - O lucro é o do jogo: desconta bolas, poções e Revives, e não soma a venda dos capturados.
-- Menos de 30 minutos aparece como **medindo**, até 1 hora como **indício**, e a partir daí como **confiável**.
+- Com 3 hordas de 16 abates a medida já vale, e aparece com a margem de erro ao lado, perto de ±10%. A margem diminui a cada horda. Antes disso, a hunt aparece como **medindo**.
 
-O app só mostra os números. Quem escolhe e troca a hunt é você, no jogo.
+</details>
+
+<details>
+<summary><b>Como o HxH calcula e recomenda uma hunt?</b></summary>
+
+O jogo publica na Poképédia as fórmulas de dano, XP e Coins. Só falta saber quão forte é o seu Pokemon, e isso o app descobre pelo ritmo de abates da hunt em que ele já foi medido. Com essa força, ele simula a luta nas outras hunts e mostra XP/h, Coins/h e abates/h de cada uma como **calculado**.
+
+- Vence a de maior XP/h. Entre as que ficam a menos de 10% da primeira, vence a de mais Coins/h.
+- **Troque** aparece quando a outra hunt já foi medida hoje. **Teste**, quando ela só foi calculada ou medida em outro dia. Depois de 3 hordas lá, vale a medida.
+- Em uma hunt muito fácil, onde tudo cai no primeiro golpe, não dá para saber a força do Pokemon. O app pede 3 hordas em uma de nível mais alto.
+- A tipagem do dia entra na conta, porque dobra a força dos Pokemon daquele tipo. O app lê essa informação com o **Modo Economia** ligado. O dia do jogo vira às 18:00 de Brasília.
+- O aviso na área de trabalho e no Discord vem no máximo uma vez por dia para cada troca, e dá para desligar nas configurações.
+
+**Para conhecer as hunts, o app precisa ver o Mapa.** O nível de cada uma só aparece dentro do jogo. Abra o Mapa em modo **Lista**, uma vez em cada região, e espere uns 10 segundos em cada uma. Ele guarda os níveis para todas as contas, e só sugere hunts que o seu nível já libera.
+
+**O cálculo é uma estimativa.** A margem de ±15% ou mais vem da comparação com duas previsões da Melhor hunt do jogo. Ele não prevê quedas: avisa quando os selvagens de lá batem bem mais forte, mas quem confirma é o teste.
+
+**O app nunca troca de hunt.** Quem troca é você, no jogo. Se for seguir a recomendação, desligue a Melhor hunt do jogo, para ela não desfazer a sua escolha.
 </details>
 
 ## Como funciona por dentro

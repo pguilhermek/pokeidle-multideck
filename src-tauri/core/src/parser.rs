@@ -1,5 +1,6 @@
+use crate::forecast::{type_from_label, Type};
 use regex::Regex;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
 
 #[derive(Debug, Clone, Serialize)]
@@ -26,6 +27,8 @@ pub struct SlotTelemetry {
     pub is_login: bool,
     /// Totais da sessão do jogo, de onde sai o rendimento de cada hunt.
     pub meter: Option<MeterReading>,
+    /// Tipagem do dia, que o Modo Economia mostra.
+    pub day_type: Option<Type>,
 }
 
 /// O que é preciso para medir uma hunt. Só existe quando o quadro da sessão está completo.
@@ -34,6 +37,7 @@ pub struct MeterReading {
     pub place: Place,
     /// Pokemon em campo; vazio quando não deu para ler.
     pub pokemon: String,
+    pub types: Vec<Type>,
     /// Bônus de XP do treinador, em %.
     pub xp_bonus: f64,
     pub xp: u64,
@@ -48,6 +52,45 @@ pub enum Place {
     Center,
     /// Boss, Safari, Torre, casa: rendem na sessão, mas não são hunt.
     Other,
+}
+
+/// Uma área do Mapa do jogo.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Area {
+    pub name: String,
+    pub level: u32,
+    /// Outros Pokemon que aparecem nela.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub others: Vec<String>,
+}
+
+/// Áreas do Mapa aberto em modo Lista. Cada linha traz o nome, às vezes "também: ...", e "Nv 290".
+/// O cabeçalho da lista precisa estar no começo do texto: outras telas também mostram nome e nível.
+pub fn read_hunt_list(text: &str) -> Vec<Area> {
+    let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
+    if !["pokemon", "nível", "tipo"].iter().all(|title| lines.next().is_some_and(|l| l.to_lowercase() == *title)) {
+        return Vec::new();
+    }
+    let lines: Vec<&str> = lines.collect();
+    let mut areas = Vec::new();
+    for (i, line) in lines.iter().enumerate() {
+        let Some(level) = line.strip_prefix("Nv ").and_then(|n| n.replace('.', "").parse().ok()) else { continue };
+        let above = |n: usize| i.checked_sub(n).map(|i| lines[i]);
+        let others = above(1).and_then(|l| l.strip_prefix("também: "));
+        let name = if others.is_some() { above(2) } else { above(1) };
+        if let Some(name) = name.filter(|n| n.chars().count() <= 40) {
+            let others = others.map(|o| o.split(", ").map(String::from).collect()).unwrap_or_default();
+            areas.push(Area { name: name.to_string(), level, others });
+        }
+    }
+    areas
+}
+
+/// "Tipagem do dia", o tempo que falta, o nome do dia e o tipo, um embaixo do outro.
+fn find_day_type(text: &str) -> Option<Type> {
+    let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
+    lines.find(|l| l.to_lowercase() == "tipagem do dia")?;
+    lines.take(4).find_map(type_from_label)
 }
 
 fn parse_pt_number(raw: &str) -> u64 {
@@ -87,16 +130,21 @@ fn find_hunt(text: &str) -> Option<(String, u32)> {
     Some((cap[1].trim().to_string(), cap[2].parse().ok()?))
 }
 
-/// O cartão do Pokemon em campo é o único que mostra "poder". O nome vem antes, junto do nível.
-fn find_active_pokemon(text: &str) -> String {
+/// O cartão do Pokemon em campo é o único que mostra "poder". O nome vem antes, junto do nível, e os
+/// tipos ficam entre os dois.
+fn find_active_pokemon(text: &str) -> (String, Vec<Type>) {
     static RE_POWER: OnceLock<Regex> = OnceLock::new();
     static RE_NAME: OnceLock<Regex> = OnceLock::new();
     let re_power = RE_POWER.get_or_init(|| Regex::new(r"(?m)\bpoder [\d.]+[ \t]*$").unwrap());
     let re_name = RE_NAME.get_or_init(|| Regex::new(r"(?m)^(\S[^\n]*?)\s+Nv[ \t]*\d+").unwrap());
     let Some(power) = re_power.find(text) else {
-        return String::new();
+        return Default::default();
     };
-    re_name.captures_iter(&text[..power.start()]).last().map(|c| c[1].to_string()).unwrap_or_default()
+    let Some(name) = re_name.captures_iter(&text[..power.start()]).last() else {
+        return Default::default();
+    };
+    let types = text[name.get(0).unwrap().end()..power.start()].split_whitespace().filter_map(type_from_label);
+    (name[1].to_string(), types.collect())
 }
 
 fn read_meter(text: &str) -> Option<MeterReading> {
@@ -124,9 +172,11 @@ fn read_meter(text: &str) -> Option<MeterReading> {
             None => Place::Other,
         }
     };
+    let (pokemon, types) = find_active_pokemon(text);
     Some(MeterReading {
         place,
-        pokemon: find_active_pokemon(text),
+        pokemon,
+        types,
         xp_bonus: bonus.replace('.', "").replace(',', ".").parse().ok()?,
         xp: parse_pt_number(&xp),
         coins: parse_pt_signed(&coins),
@@ -186,6 +236,7 @@ pub fn parse_hud_snapshot(slot_id: u8, title: &str, body: &str) -> SlotTelemetry
         is_blank: false,
         is_login: false,
         meter: None,
+        day_type: None,
     };
 
     if trimmed.len() < 20 {
@@ -304,6 +355,7 @@ pub fn parse_hud_snapshot(slot_id: u8, title: &str, body: &str) -> SlotTelemetry
 
     if !t.is_conflict && !t.is_reconnecting && !t.is_login && !t.is_blank {
         t.meter = read_meter(trimmed);
+        t.day_type = find_day_type(trimmed);
         if !t.hunt.is_empty() {
             t.status_text = format!("Em {}", t.hunt);
         } else {
@@ -376,6 +428,7 @@ Revives
         let m = t.meter.unwrap();
         assert_eq!(m.place, Place::Hunt { name: "Dragonite · Outland 2".into(), level: 290 });
         assert_eq!(m.pokemon, "Tyranitar");
+        assert_eq!(m.types, [12, 15]);
         assert_eq!(m.xp_bonus, 1348.3);
         assert_eq!((m.xp, m.coins, m.kills), (9_243_588, -69_253, 67));
     }
@@ -401,6 +454,29 @@ Revives
         assert_eq!(em("Centro Pokemon · Cerulean"), Place::Center);
         assert_eq!(em("Arena · Mewtwo · Nv 500"), Place::Other);
         assert_eq!(em("Safari · ⏱ 12:30 · 4 capturas"), Place::Other);
+    }
+
+    #[test]
+    fn reads_the_type_of_the_day() {
+        let read = |extra: &str| parse_hud_snapshot(1, "", &format!("{ECONOMIA}{extra}")).day_type;
+        assert_eq!(read("TIPAGEM DO DIA\n5 h 12 min\nDia de Avalanche\nPEDRA\n2× mais fortes nas hunts do Mapa\n"), Some(12));
+        assert_eq!(read(""), None);
+    }
+
+    #[test]
+    fn reads_the_map_list() {
+        // Texto que a lista do Mapa mostra, com os estilos do jogo.
+        let lista = "POKEMON\nNÍVEL\nTIPO\nLarvitar\nNv 290\nROCK\nGROUND\nCAÇANDO\nCAÇAR\n▸\nPupitar\n\
+            também: Larvitar, Tyranitar\nNv 1.300\nROCK\nGROUND\nCAÇAR\n▸\nMr. Mime\nNv 120\nPSYCHIC\nCAÇAR\n▸";
+        let area = |name: &str, level, others: &[&str]| Area {
+            name: name.into(), level, others: others.iter().map(|o| o.to_string()).collect(),
+        };
+        assert_eq!(
+            read_hunt_list(lista),
+            [area("Larvitar", 290, &[]), area("Pupitar", 1_300, &["Larvitar", "Tyranitar"]), area("Mr. Mime", 120, &[])]
+        );
+        // A equipe e a caixa também mostram nome e nível, mas não são hunts.
+        assert!(read_hunt_list("Gengar\nNv 300\nMr. Mime\nNv 120").is_empty());
     }
 
     #[test]

@@ -569,13 +569,28 @@ html, body {
   font-variant-numeric: tabular-nums;
 }
 
+.hunt-advice {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 9px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--muted);
+  border-radius: 7px;
+}
+
+.hunt-advice.stay { border-left-color: var(--green); }
+.hunt-advice.switch, .hunt-advice.test { border-left-color: var(--gold); }
+
 .hunt-item > :nth-child(even) { text-align: right; }
 
 .hunt-name, .hunt-xp { font-size: 12px; font-weight: 700; }
 .hunt-xp { color: var(--gold); }
-.hunt-detail, .hunt-confidence { font-size: 11px; color: var(--muted); }
-.hunt-confidence.hint { color: var(--amber); }
-.hunt-confidence.reliable { color: var(--green); }
+.hunt-detail, .hunt-source, .hunt-group { font-size: 11px; color: var(--muted); }
+.hunt-source.calculated { color: var(--amber); }
+.hunt-source.measured { color: var(--green); }
+.hunt-group { margin-top: 4px; }
 
 /* LIVES DRAWER */
 .lives-chrome {

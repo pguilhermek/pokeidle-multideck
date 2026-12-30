@@ -37,7 +37,14 @@ pub enum InstallOutcome {
 }
 
 /// Leitura somente de texto: nunca altera a página nem simula cliques.
-const PAGE_TEXT_SCRIPT: &str = r#"(() => JSON.stringify({
-    title: document.title || "",
-    body: document.body ? (document.body.innerText || "").slice(0, 6000) : ""
-}))()"#;
+///
+/// A lista do Mapa vai à parte porque fica no fim da página, depois do chat.
+const PAGE_TEXT_SCRIPT: &str = r#"(() => {
+    const text = document.body ? document.body.innerText || "" : "";
+    const map = text.search(/^pokemon\s+nível\s+tipo$/im);
+    return JSON.stringify({
+        title: document.title || "",
+        body: text.slice(0, 6000),
+        map: map < 0 ? "" : text.slice(map, map + 30000)
+    });
+})()"#;
