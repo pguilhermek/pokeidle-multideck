@@ -2,7 +2,8 @@
 
 ## Próxima versão
 
-- **Rendimento por hunt** no Painel: XP/h, lucro/h, tempo medido e idas ao Centro de cada hunt, com histórico de 30 dias por conta. Precisa do Modo Economia ligado no jogo ou do painel Sessão aberto. O app só lê e mostra: não troca de hunt.
+- **Rendimento por hunt** no Painel: XP/h, lucro/h, tempo medido e idas ao Centro de cada hunt, com histórico de 30 dias por conta. Precisa do Modo Economia ligado no jogo ou do painel Sessão aberto.
+- **Recomendação de hunt** no Painel: ficar, trocar ou testar outra por 30 minutos. Vence a de mais XP/h, e as Coins decidem quando a diferença é menor que 10%. Um aviso opcional chega quando outra hunt já medida rende mais. O app só lê e recomenda: quem troca de hunt é você.
 - O painel mostra o nome completo das hunts de Outland. Antes, aparecia só a Outland, sem o Pokemon.
 
 ## 0.1.1

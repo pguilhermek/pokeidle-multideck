@@ -40,6 +40,7 @@ const state = {
     alertFlag: null,
     measuring: false, // o jogo mostra os totais que o app precisa para medir a hunt
     hunts: [],
+    advice: null,
   })),
   events: [],
   config: null,
@@ -343,7 +344,9 @@ function fmtSigned(n) {
 
 async function loadHunts(s) {
   if (!s.trainer) return;
-  s.hunts = await invoke("get_hunts", { trainer: s.trainer });
+  const report = await invoke("get_hunts", { slotId: s.id, trainer: s.trainer });
+  s.hunts = report.hunts;
+  s.advice = report.advice;
   if (s.id === state.focusedSlot) renderHunts();
 }
 
@@ -367,6 +370,12 @@ function renderHunts() {
     row.lastChild.title = HUNT_CONFIDENCE[h.confidence][1];
     return row;
   });
+  if (s.running && s.measuring && s.advice) {
+    const box = document.createElement("div");
+    box.className = `hunt-advice ${s.advice.action}`;
+    box.append(el("hunt-name", s.advice.title), el("hunt-detail", s.advice.reason));
+    rows.unshift(box);
+  }
   if (s.running && !s.measuring) {
     rows.unshift(el("empty-note", "Para medir, ligue o Modo Economia no jogo ou deixe o painel Sessão aberto."));
   } else if (!rows.length) {
@@ -476,6 +485,7 @@ async function loadSettingsForm() {
   $("cfgPollSeconds").value = cfg.poll_seconds;
   $("cfgAlertConflict").checked = cfg.alert_conflict;
   $("cfgAlertDisconnect").checked = cfg.alert_disconnect;
+  $("cfgAlertBetterHunt").checked = cfg.alert_better_hunt;
   $("cfgAutoReloadStuck").checked = cfg.auto_reload_stuck;
   $("cfgDesktopNotif").checked = cfg.desktop_notifications;
   $("cfgIdleMinutes").value = cfg.idle_alert_minutes;
@@ -495,6 +505,7 @@ async function saveSettingsForm() {
     poll_seconds: Math.max(5, Math.min(60, parseInt($("cfgPollSeconds").value, 10) || 10)),
     alert_conflict: $("cfgAlertConflict").checked,
     alert_disconnect: $("cfgAlertDisconnect").checked,
+    alert_better_hunt: $("cfgAlertBetterHunt").checked,
     auto_reload_stuck: $("cfgAutoReloadStuck").checked,
     desktop_notifications: $("cfgDesktopNotif").checked,
     idle_alert_minutes: Math.max(1, Math.min(60, parseInt($("cfgIdleMinutes").value, 10) || 5)),

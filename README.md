@@ -26,7 +26,7 @@ Inspirado em ferramentas que aparecem em lives de streamers.
 - **4 contas separadas.** Cada uma tem o próprio login, como se fossem quatro navegadores diferentes.
 - **5 formas de organizar a tela.** Uma conta, duas lado a lado, duas empilhadas, quatro em grade, ou uma grande com três ao lado.
 - **Painel único.** XP/h, lucro/h, abates/h, nível, hunt e suprimentos de todas as contas.
-- **Rendimento por hunt.** Mede quanto cada hunt rendeu de verdade e guarda o histórico de 30 dias.
+- **Melhor hunt pelo que você mediu.** Mede quanto cada hunt rendeu de verdade, guarda 30 dias de histórico e recomenda ficar, trocar ou testar outra.
 - **Alertas** na área de trabalho e, se você quiser, no Discord.
 - **Stand-by automático.** Só as contas na tela são desenhadas. As outras continuam conectadas, gastando bem menos processador.
 - **Fica na bandeja.** Fechar no `X` esconde a janela, e as contas continuam.
@@ -103,8 +103,9 @@ No Linux, o sistema pede a senha do computador. Quem tem a versão 0.1.0 precisa
 | Produção parada | A conta está há 5 minutos sem ganhar XP. |
 | Hunt não voltou | Uma conta que estava caçando foi reaberta e, em 2 minutos, não voltou para a hunt. |
 | Suprimentos baixos | Menos de 5 poções, 10 Pokébolas ou 5 revives. |
+| Outra hunt rende mais | Uma hunt já medida com o mesmo Pokemon rende mais que a atual. Só recomenda, não troca |
 
-Os tempos e quantidades de produção parada e suprimentos podem ser mudados em **⚙️ Configurações**. Lá também dá para desligar o recarregamento automático e os avisos de conexão.
+Os tempos e quantidades de produção parada e suprimentos podem ser mudados em **⚙️ Configurações**. Lá também dá para desligar o recarregamento automático e os avisos de conexão e de hunt.
 
 ![Tela de configurações, com opções de desempenho, alertas e Discord](docs/imagens/configuracoes.png)
 
@@ -179,7 +180,21 @@ Com o **Modo Economia** ligado no jogo, ou com o painel **Sessão** aberto, o ap
 - O lucro é o do jogo: desconta bolas, poções e Revives, e não soma a venda dos capturados.
 - Menos de 30 minutos aparece como **medindo**, até 1 hora como **indício**, e a partir daí como **confiável**.
 
-O app só mostra os números. Quem escolhe e troca a hunt é você, no jogo.
+</details>
+
+<details>
+<summary><b>Como o app recomenda uma hunt?</b></summary>
+
+Ele compara a hunt atual com as outras que você já fez **com o mesmo Pokemon em campo**, a partir de 30 minutos medidos em cada uma.
+
+- Vence a de maior XP/h. Entre as que ficam a menos de 10% da primeira, vence a de mais Coins/h.
+- A medida de hoje vale mais que a dos outros dias, porque o tipo do dia muda a força dos selvagens. O dia do jogo vira às 18:00 de Brasília.
+- **Troque** aparece quando a outra hunt já foi medida hoje. **Teste por 30 minutos**, quando ela só rendeu mais em outros dias.
+- O aviso na área de trabalho e no Discord vem no máximo uma vez por dia para cada troca, e dá para desligar nas configurações.
+
+O app não conhece hunts que você nunca fez. A lista da **Melhor hunt** do jogo ajuda a escolher o que testar.
+
+**O app nunca troca de hunt.** Quem troca é você, no jogo. Se for seguir a recomendação, desligue a Melhor hunt do jogo, para ela não desfazer a sua escolha.
 </details>
 
 ## Como funciona por dentro

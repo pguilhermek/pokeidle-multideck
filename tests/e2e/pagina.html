@@ -33,6 +33,8 @@ Revives</pre>
 <script>
   // Conta quadros desenhados e batidas de timer, e manda para o run.py a cada meio segundo.
   const conta = new URLSearchParams(location.search).get("conta");
+  // A conta 3 já tem histórico (veja o run.py) e serve para testar a recomendação.
+  if (conta === "3") hud.firstChild.data = hud.firstChild.data.replace("treinador_teste", "treinador_tres");
   const x = c.getContext("2d");
   let quadros = 0, batidas = 0;
   (function desenha() {

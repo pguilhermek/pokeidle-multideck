@@ -139,6 +139,14 @@ def roda():
         "minimize_to_tray": True, "poll_seconds": 5, "start_muted": True, "desktop_notifications": False,
         "discord_webhook_url": WEBHOOK, "nicknames": ["Principal", "", str(servidor.server_port), ""],
     }), "utf-8")
+    # A conta 3 já caçou meia hora em cada hunt hoje. O dia seguinte também entra porque o dia do
+    # jogo pode virar no meio do teste.
+    hoje = (int(time.time()) + 3 * 3600) // 86400
+    feito = {"trainer": "treinador_tres", "pokemon": "Tyranitar", "secs": 1800.0, "coins": 0, "kills": 1, "exits": 0}
+    (pasta / "hunts.json").write_text(json.dumps({"bonus": {}, "records": [
+        {**feito, "day": dia, "hunt": hunt, "level": nivel, "base_xp": xp}
+        for dia in (hoje, hoje + 1) for hunt, nivel, xp in (("Larvitar", 290, 1e6), ("Pupitar", 300, 1e12))
+    ]}), "utf-8")
     env = {**os.environ, ("APPDATA" if WINDOWS else "XDG_DATA_HOME"): str(dados)}
     app = subprocess.Popen([str(APP)], env=env)
     diario, reaberto, segunda, comeco = {}, False, None, time.time()
@@ -248,7 +256,11 @@ def confere(d):
     ok("histórico de hunts continua depois de reabrir", [x["hunt"] for x in r.get("hunts") or []] == ["Larvitar"])
     alertas = d.get("alertas") or []
     ok("alerta de conta aberta em outro lugar", any(a["conta"] == 2 and a["nivel"] == "err" for a in alertas))
-    ok("nenhum alerta falso nas outras contas", all(a["conta"] == 2 for a in alertas), "" if all(a["conta"] == 2 for a in alertas) else alertas)
+    conselho = "Troque para Pupitar Nv 300"
+    ok("painel recomenda a hunt que rende mais", conselho in d.get("conselhoNaTela", ""), repr(d.get("conselhoNaTela")))
+    ok("avisa uma vez que outra hunt rende mais", [conselho in a["texto"] for a in alertas if a["conta"] == 3] == [True])
+    falsos = [a for a in alertas if a["conta"] not in (2, 3)]
+    ok("nenhum alerta falso nas outras contas", not falsos, falsos or "")
     ok("páginas recebem 'reduzir movimento'", bool(sinais) and sinais[-1][5] == "true")
     if WINDOWS:
         limite = sinais[-1][6] / 2**20 if sinais else 0

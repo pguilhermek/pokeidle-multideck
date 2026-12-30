@@ -569,6 +569,20 @@ html, body {
   font-variant-numeric: tabular-nums;
 }
 
+.hunt-advice {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 9px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--muted);
+  border-radius: 7px;
+}
+
+.hunt-advice.stay { border-left-color: var(--green); }
+.hunt-advice.switch, .hunt-advice.test { border-left-color: var(--gold); }
+
 .hunt-item > :nth-child(even) { text-align: right; }
 
 .hunt-name, .hunt-xp { font-size: 12px; font-weight: 700; }

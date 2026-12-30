@@ -18,6 +18,8 @@ pub struct AppConfig {
     pub poll_seconds: u64,
     pub alert_conflict: bool,
     pub alert_disconnect: bool,
+    /// Avisa quando outra hunt já medida rende mais que a atual.
+    pub alert_better_hunt: bool,
     pub auto_reload_stuck: bool,
     pub desktop_notifications: bool,
     pub idle_alert_minutes: u64,
@@ -39,6 +41,7 @@ impl Default for AppConfig {
             poll_seconds: 10,
             alert_conflict: true,
             alert_disconnect: true,
+            alert_better_hunt: true,
             auto_reload_stuck: true,
             desktop_notifications: true,
             idle_alert_minutes: 5,
