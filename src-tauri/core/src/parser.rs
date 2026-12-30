@@ -1,4 +1,4 @@
-use crate::forecast::{type_from_label, Type};
+use crate::forecast::{type_from_label, Card, Type};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
@@ -35,14 +35,21 @@ pub struct SlotTelemetry {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct MeterReading {
     pub place: Place,
-    /// Pokemon em campo; vazio quando não deu para ler.
-    pub pokemon: String,
-    pub types: Vec<Type>,
+    pub active: ActivePokemon,
     /// Bônus de XP do treinador, em %.
     pub xp_bonus: f64,
     pub xp: u64,
     pub coins: i64,
     pub kills: u64,
+}
+
+/// O que o cartão do Pokemon em campo mostra; vazio quando não deu para ler.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct ActivePokemon {
+    pub name: String,
+    pub level: u32,
+    pub types: Vec<Type>,
+    pub card: Option<Card>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -130,21 +137,31 @@ fn find_hunt(text: &str) -> Option<(String, u32)> {
     Some((cap[1].trim().to_string(), cap[2].parse().ok()?))
 }
 
-/// O cartão do Pokemon em campo é o único que mostra "poder". O nome vem antes, junto do nível, e os
-/// tipos ficam entre os dois.
-fn find_active_pokemon(text: &str) -> (String, Vec<Type>) {
+/// O cartão do Pokemon em campo é o único que mostra "poder". Antes dele vêm o nome, o nível e os tipos;
+/// depois, os selos "P2 IV 162 Q 1,600 N 3,704".
+fn find_active_pokemon(text: &str) -> ActivePokemon {
     static RE_POWER: OnceLock<Regex> = OnceLock::new();
     static RE_NAME: OnceLock<Regex> = OnceLock::new();
+    static RE_CARD: OnceLock<Regex> = OnceLock::new();
     let re_power = RE_POWER.get_or_init(|| Regex::new(r"(?m)\bpoder [\d.]+[ \t]*$").unwrap());
-    let re_name = RE_NAME.get_or_init(|| Regex::new(r"(?m)^(\S[^\n]*?)\s+Nv[ \t]*\d+").unwrap());
+    // Entre o nome e o nível podem vir o refino ("+5") e a marca de desmoralizado ("▼").
+    let re_name = RE_NAME.get_or_init(|| Regex::new(r"(?m)^(\S[^\n]*?)(?:\s*\+[\d.]+)?\s*▼?\s+Nv[ \t]*(\d+)").unwrap());
+    let re_card = RE_CARD.get_or_init(|| {
+        Regex::new(r"^\s*P\s*([1-5])\s*IV\s*(\d{1,3})\s*Q\s*(\d{1,2}[.,]\d{1,3})(?:\s*(GLITCH))?").unwrap()
+    });
     let Some(power) = re_power.find(text) else {
         return Default::default();
     };
     let Some(name) = re_name.captures_iter(&text[..power.start()]).last() else {
         return Default::default();
     };
+    let card = re_card.captures(&text[power.end()..]).and_then(|c| {
+        let quality = c[3].replace(',', ".").parse().ok().filter(|q| *q > 0.0)?;
+        // No lugar da nota, os lendários mostram "GLITCH".
+        Some(Card::new(c[1].parse().ok()?, quality, c[2].parse().ok()?, name[1].starts_with('✨'), c.get(4).is_some()))
+    });
     let types = text[name.get(0).unwrap().end()..power.start()].split_whitespace().filter_map(type_from_label);
-    (name[1].to_string(), types.collect())
+    ActivePokemon { name: name[1].to_string(), level: name[2].parse().unwrap_or(0), types: types.collect(), card }
 }
 
 fn read_meter(text: &str) -> Option<MeterReading> {
@@ -172,11 +189,9 @@ fn read_meter(text: &str) -> Option<MeterReading> {
             None => Place::Other,
         }
     };
-    let (pokemon, types) = find_active_pokemon(text);
     Some(MeterReading {
         place,
-        pokemon,
-        types,
+        active: find_active_pokemon(text),
         xp_bonus: bonus.replace('.', "").replace(',', ".").parse().ok()?,
         xp: parse_pt_number(&xp),
         coins: parse_pt_signed(&coins),
@@ -427,8 +442,8 @@ Revives
         assert_eq!(t.hunt, "Dragonite · Outland 2");
         let m = t.meter.unwrap();
         assert_eq!(m.place, Place::Hunt { name: "Dragonite · Outland 2".into(), level: 290 });
-        assert_eq!(m.pokemon, "Tyranitar");
-        assert_eq!(m.types, [12, 15]);
+        assert_eq!((m.active.name.as_str(), m.active.level, m.active.card), ("Tyranitar", 350, None));
+        assert_eq!(m.active.types, [12, 15]);
         assert_eq!(m.xp_bonus, 1348.3);
         assert_eq!((m.xp, m.coins, m.kills), (9_243_588, -69_253, 67));
     }
@@ -441,7 +456,25 @@ Revives
             Lucro líquido\n69.253\n523.493/h\n";
         let m = parse_hud_snapshot(1, "", sessao).meter.unwrap();
         assert_eq!((m.xp, m.coins, m.kills, m.xp_bonus), (9_243_588, 69_253, 67, 50.0));
-        assert_eq!(m.pokemon, "Mr. Mime");
+        assert_eq!(m.active.name, "Mr. Mime");
+    }
+
+    #[test]
+    fn reads_the_strength_on_the_card() {
+        let le = |nome: &str, selos: &str| {
+            let texto = ECONOMIA.replace("Tyranitar Nv 350", nome).replace("poder 12.345\n", &format!("poder 12.345\n{selos}\n"));
+            parse_hud_snapshot(1, "", &texto).meter.unwrap().active
+        };
+        let comum = Some(Card::new(2, 1.6, 162.0, false, false));
+        assert_eq!(le("Tyranitar Nv 350", "P2 IV 162 Q 1,600 N 3,704").card, comum);
+        // Cada selo pode vir em uma linha, ou colado no outro.
+        assert_eq!(le("Tyranitar Nv 350", "P2\nIV 162\nQ 1,600\nN 3,704").card, comum);
+        assert_eq!(le("Tyranitar Nv 350", "P2IV 162Q 1,600N 3,704").card, comum);
+        assert_eq!(le("Mewtwo Nv 350", "P2 IV 162 Q 1,600 GLITCH").card, Some(Card::new(2, 1.6, 162.0, false, true)));
+        let shiny = le("✨ Shiny Tyranitar+5▼ Nv 350", "P2 IV 162 Q 1,600 N 3,704");
+        assert_eq!((shiny.name.as_str(), shiny.level), ("✨ Shiny Tyranitar", 350));
+        assert_eq!(shiny.card, Some(Card::new(2, 1.6, 162.0, true, false)));
+        assert_eq!(le("Tyranitar Nv 350", "P2 IV 162").card, None);
     }
 
     #[test]

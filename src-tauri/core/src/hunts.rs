@@ -2,9 +2,9 @@
 //!
 //! A hunt atual é medida pelo que os totais da sessão aumentam entre duas leituras. O "/h" que o jogo
 //! mostra não serve: a sessão não zera na troca, então ele mistura todas as hunts que passaram por ela.
-//! As outras são calculadas a partir dessa medida, sem precisar ir até elas.
-use crate::forecast::{coins_per_kill, danger, is_shielded, species, unnamed, wear, xp_per_kill, Fighter, Ground, Species, Type};
-use crate::parser::{Area, MeterReading, Place, SlotTelemetry};
+//! As outras são calculadas pela força do Pokemon, sem precisar ir até elas.
+use crate::forecast::{coins_per_kill, is_shielded, species, unnamed, xp_per_kill, Fighter, Ground, Species, Toll, Type};
+use crate::parser::{ActivePokemon, Area, MeterReading, Place, SlotTelemetry};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::Instant;
@@ -22,8 +22,13 @@ const HORDE: u64 = 16;
 const READY_HORDES: u32 = 3;
 /// Quanto o ritmo costuma variar de uma horda para outra. Vale por 3 hordas quando há poucas medidas.
 const USUAL_SPREAD: f64 = 0.10;
-/// Erro do cálculo, além do erro da medida de onde ele parte. Entre duas hunts medidas em uma conta de
-/// verdade, ele errou menos de 10%. Diante da previsão do próprio jogo, a pior de 6 espécies errou 18%.
+/// Erro do cálculo feito com o cartão do Pokemon. Em 7 hunts medidas em contas de verdade, ele errou 4% em
+/// média e 9% no pior caso.
+const CARD_MARGIN: f64 = 0.10;
+/// Diferença entre o cartão e a medida que mostra que o cartão não conta tudo, como um golpe ensinado por TM.
+const CARD_TRUST: f64 = 0.15;
+/// Erro do cálculo feito com a força que uma medida mostra, além do erro da própria medida. Diante da
+/// previsão do próprio jogo, a pior de 6 espécies errou 18%.
 const CALC_MARGIN: f64 = 0.15;
 /// Diferença de XP/h que não justifica trocar. Abaixo dela, decidem as Coins.
 const TIE: f64 = 0.10;
@@ -32,8 +37,13 @@ const TIE: f64 = 0.10;
 const EASY_KILLS: f64 = 850.0;
 /// Hunts calculadas que aparecem no painel.
 const LISTED_CALCULATED: usize = 5;
-/// A partir daqui vale avisar que os selvagens da outra hunt batem mais forte.
-const HARDER: f64 = 1.5;
+/// A partir deste pedaço do HP em um golpe só, vale avisar que a outra hunt machuca.
+const HARD_HIT: f64 = 0.15;
+/// Gasto por HP que o Pokemon perde. As poções do Market curam perto de 1 HP por Coin.
+const COINS_PER_HP: f64 = 1.0;
+/// Outros gastos por abate, quase todos com pokebolas, quando ainda não há medida. Em 5 hunts de contas de
+/// verdade, foram de 80 a 120.
+const USUAL_EXPENSES: f64 = 100.0;
 
 /// O dia do jogo vira às 18h de Brasília (21h UTC), quando muda a tipagem mais forte.
 pub fn game_day(unix_secs: i64) -> i64 {
@@ -102,7 +112,7 @@ impl HuntMeter {
                 return None;
             }
         };
-        let spot = Spot { trainer: t.trainer.clone(), hunt, level, pokemon: reading.pokemon.clone() };
+        let spot = Spot { trainer: t.trainer.clone(), hunt, level, pokemon: reading.active.name.clone() };
         let trainer_level = t.level.parse().unwrap_or(0);
         let new_mark = Mark { spot, trainer_level, reading: reading.clone(), at: now, seen: now, away_since: None, came_back: false };
         let Some(mark) = &mut self.mark else {
@@ -150,7 +160,7 @@ impl HuntMeter {
 
     /// O que fazer na hunt em que a conta está, e as melhores entre as que ela ainda não fez.
     pub fn outlook(&self, history: &History, day: i64) -> Option<Outlook> {
-        self.mark.as_ref().map(|mark| history.outlook(&mark.spot, mark.trainer_level, &mark.reading.types, day))
+        self.mark.as_ref().map(|mark| history.outlook(&mark.spot, mark.trainer_level, &mark.reading.active, day))
     }
 
     /// Recomendação que merece um aviso, uma vez por dia do jogo para cada troca.
@@ -273,8 +283,8 @@ struct Yield {
     kills: f64,
     margin: f64,
     source: Source,
-    /// Força com que os selvagens batem, comparada com a da hunt atual.
-    danger: f64,
+    /// Maior golpe que o Pokemon pode levar lá, em partes do HP cheio dele.
+    worst_hit: f64,
     exits: u32,
 }
 
@@ -370,73 +380,90 @@ impl History {
 
     /// Rendimento da hunt atual e das outras que a conta pode fazer com o mesmo Pokemon. A medida de hoje
     /// vale mais que o cálculo, e o cálculo mais que a medida de outro dia, porque a tipagem do dia muda.
-    fn yields(&self, spot: &Spot, trainer_level: u32, types: &[Type], day: i64) -> Yields {
+    fn yields(&self, spot: &Spot, trainer_level: u32, active: &ActivePokemon, day: i64) -> Yields {
         let same_team = |r: &Record| r.trainer == spot.trainer && r.pokemon == spot.pokemon && day - r.day < KEEP_DAYS;
         let is_here = |hunt: &str, level: u32| hunt == spot.hunt && level == spot.level;
         let shielded = is_shielded(trainer_level);
-        let me = species(&spot.pokemon).cloned().or_else(|| unnamed(types));
+        let ground = |hunt: &str, level: u32, day: i64| {
+            Ground { wild: self.wild(hunt), level, day_type: self.day_types.get(&day).copied(), shielded }
+        };
 
-        // De onde sai a força do Pokemon: da hunt atual, ou da medida mais recente dele em outra. As
-        // fáceis demais ficam por último.
+        let named = species(&spot.pokemon);
+        let me = named.cloned().or_else(|| unnamed(&active.types));
+        // Com apelido, os atributos da espécie são um chute, e o cartão não ajuda.
+        let card = active.card.filter(|_| named.is_some() && active.level > 0);
+        let by_card = me.as_ref().zip(card).map(|(me, card)| Fighter::from_card(me, active.level, card));
+
+        // A medida que melhor mostra a força do Pokemon: a da hunt atual, ou a mais recente dele em outra.
+        // As fáceis demais ficam por último. Ao lado do cartão, que é de agora, só vale a de hoje.
         let easy = |r: &Record| r.per_hour(r.kills as f64) >= EASY_KILLS;
         let measure = self
             .records
             .iter()
-            .filter(|r| same_team(r) && r.ready())
+            .filter(|r| same_team(r) && r.ready() && (by_card.is_none() || r.day == day))
             .max_by_key(|r| (!easy(r), r.day == day && is_here(&r.hunt, r.level), r.day, r.hordes));
-        let fighter = measure.zip(me.as_ref()).and_then(|(r, me)| {
-            let wild = self.wild(&r.hunt);
-            let ground = Ground { wild: &wild, level: r.level, day_type: self.day_types.get(&r.day).copied(), shielded };
-            Fighter::from_measure(me, &ground, r.per_hour(r.kills as f64)).map(|f| (r, f))
+        let by_measure = measure.zip(me.as_ref()).and_then(|(r, me)| {
+            let kills = r.per_hour(r.kills as f64);
+            let ground = ground(&r.hunt, r.level, r.day);
+            // Perto do ritmo máximo, a medida só mostra uma força mínima.
+            let ratio = by_card.as_ref().map(|f| kills / f.kills_per_hour(&ground));
+            let agrees = ratio.is_some_and(|ratio| (ratio - 1.0).abs() <= CARD_TRUST + r.margin() || easy(r) && ratio < 1.0);
+            let fighter = if agrees { None } else { Fighter::from_measure(me, active.level, &ground, kills) };
+            fighter.map(|f| (f, CALC_MARGIN.hypot(r.margin())))
         });
-        let day_type = self.day_types.get(&day).copied();
-        let danger_in = |hunt: &str, level: u32| {
-            let wild = self.wild(hunt);
-            me.as_ref().filter(|_| !wild.is_empty()).map(|me| danger(me, &Ground { wild: &wild, level, day_type, shielded }))
-        };
-        let danger_here = danger_in(&spot.hunt, spot.level).filter(|d| *d > 0.0);
-        let harder = |hunt: &str, level: u32| danger_here.and_then(|here| Some(danger_in(hunt, level)? / here)).unwrap_or(1.0);
+        let only_easy = by_card.is_none() && measure.is_some_and(easy);
+        let fighter = by_measure.or(by_card.map(|f| (f, CARD_MARGIN)));
 
-        let measured = |r: &Record, source: Source| Yield {
-            hunt: r.hunt.clone(),
-            level: r.level,
-            xp: r.per_hour(r.base_xp),
-            coins: r.per_hour(r.coins as f64),
-            kills: r.per_hour(r.kills as f64),
-            margin: r.margin(),
-            source,
-            danger: harder(&r.hunt, r.level),
-            exits: r.exits,
+        let toll = |hunt: &str, level: u32, day: i64, kills: f64| {
+            fighter.as_ref().map(|(f, _)| f.toll(&ground(hunt, level, day), kills)).unwrap_or_default()
         };
-        // Gasto por hora em cada hunt medida no mesmo dia, com o quanto o Pokemon apanha nela.
-        let costs: Vec<(f64, f64)> = measure.zip(me.as_ref()).map_or_else(Vec::new, |(from, me)| {
-            let measured = self.records.iter().filter(|r| same_team(r) && r.ready() && r.day == from.day);
-            measured.filter_map(|r| {
-                let wild = self.wild(&r.hunt);
-                let kills = r.per_hour(r.kills as f64);
-                let day_type = self.day_types.get(&r.day).copied();
-                let wear = wear(me, &Ground { wild: &wild, level: r.level, day_type, shielded }, kills);
-                (!wild.is_empty() && wear > 0.0).then(|| (wear, kills * coins_per_kill(r.level) - r.per_hour(r.coins as f64)))
-            }).collect()
-        });
+        let usual_cost = |toll: &Toll| USUAL_EXPENSES + toll.hp_per_kill * COINS_PER_HP;
+        // Em cada hunt medida hoje, o gasto usual por abate e quantas vezes ele a pessoa gastou de verdade.
+        let costs: Vec<(f64, f64)> = self
+            .records
+            .iter()
+            .filter(|r| same_team(r) && r.ready() && r.day == day)
+            .map(|r| {
+                let kills = r.kills as f64;
+                let usual = usual_cost(&toll(&r.hunt, r.level, day, r.per_hour(kills)));
+                (usual, (coins_per_kill(r.level) - r.coins as f64 / kills).max(0.0) / usual)
+            })
+            .collect();
+        let cost = |toll: &Toll| {
+            let usual = usual_cost(toll);
+            let unlike = |c: &(f64, f64)| (c.0 / usual).ln().abs();
+            usual * costs.iter().min_by(|a, b| unlike(a).total_cmp(&unlike(b))).map_or(1.0, |c| c.1)
+        };
+
+        let measured = |r: &Record, source: Source| {
+            let kills = r.per_hour(r.kills as f64);
+            Yield {
+                hunt: r.hunt.clone(),
+                level: r.level,
+                xp: r.per_hour(r.base_xp),
+                coins: r.per_hour(r.coins as f64),
+                kills,
+                margin: r.margin(),
+                source,
+                worst_hit: toll(&r.hunt, r.level, day, kills).worst_hit,
+                exits: r.exits,
+            }
+        };
         let calculated = |hunt: &str, level: u32| {
-            let (from, fighter) = fighter.as_ref()?;
-            let wild = self.wild(hunt);
-            let ground = Ground { wild: &wild, level, day_type, shielded };
+            let (fighter, margin) = fighter.as_ref()?;
+            let ground = ground(hunt, level, day);
             let kills = fighter.kills_per_hour(&ground);
-            // Poções gastam conforme o Pokemon apanha: vale a proporção da hunt medida mais parecida.
-            let wear = wear(me.as_ref()?, &ground, kills).max(1.0);
-            let unlike = |c: &(f64, f64)| (c.0 / wear).ln().abs();
-            let cost = costs.iter().min_by(|a, b| unlike(a).total_cmp(&unlike(b))).map_or(0.0, |c| c.1.max(0.0) * wear / c.0);
-            (kills > 0.0).then(|| Yield {
+            let toll = fighter.toll(&ground, kills);
+            let survives = is_here(hunt, level) || !toll.is_deadly();
+            (kills > 0.0 && survives).then(|| Yield {
                 hunt: hunt.to_string(),
                 level,
                 xp: kills * xp_per_kill(level),
-                coins: kills * coins_per_kill(level) - cost,
+                coins: kills * (coins_per_kill(level) - cost(&toll)),
                 kills,
-                margin: CALC_MARGIN.hypot(from.margin()),
+                margin: *margin,
                 source: Source::Calculated,
-                danger: harder(hunt, level),
+                worst_hit: toll.worst_hit,
                 exits: 0,
             })
         };
@@ -461,11 +488,11 @@ impl History {
         }
         candidates.retain(|(hunt, _)| area_name(hunt) != area_name(&spot.hunt));
         let others = candidates.into_iter().filter_map(|(hunt, level)| best_known(hunt, level)).collect();
-        Yields { here: best_known(&spot.hunt, spot.level), others, only_easy: measure.is_some_and(easy) }
+        Yields { here: best_known(&spot.hunt, spot.level), others, only_easy }
     }
 
-    fn outlook(&self, spot: &Spot, trainer_level: u32, types: &[Type], day: i64) -> Outlook {
-        let yields = self.yields(spot, trainer_level, types, day);
+    fn outlook(&self, spot: &Spot, trainer_level: u32, active: &ActivePokemon, day: i64) -> Outlook {
+        let yields = self.yields(spot, trainer_level, active, day);
         let bonus = self.bonus_factor(&spot.trainer);
         let mut calculated: Vec<&Yield> = yields.others.iter().chain(&yields.here).filter(|y| y.source == Source::Calculated).collect();
         calculated.sort_by(|a, b| b.xp.total_cmp(&a.xp));
@@ -495,7 +522,7 @@ impl History {
         // Quem já está caindo aqui não deve ir para onde batem mais forte.
         let falling = here.source == Source::Today && here.exits >= 2;
         if falling {
-            rivals.retain(|r| r.source == Source::Today || r.danger < 1.2);
+            rivals.retain(|r| r.source == Source::Today || r.worst_hit <= 1.2 * here.worst_hit);
         }
         let only_easy = only_easy && !falling;
         let too_easy = || {
@@ -549,9 +576,9 @@ impl History {
                 advice("switch", format!("Troque para {}", best.label()), format!("Ela rendeu {versus}{when}."))
             }
             Source::Calculated => {
-                let danger = if best.danger >= HARDER {
-                    let times = format!("{:.1}", best.danger).replace('.', ",");
-                    format!(" Os selvagens de lá batem {times} vezes mais forte, então cuidado com quedas.")
+                let danger = if best.worst_hit >= HARD_HIT {
+                    let share = best.worst_hit * 100.0;
+                    format!(" Um golpe de lá pode tirar {share:.0}% do HP do seu Pokemon, então cuidado com quedas.")
                 } else {
                     String::new()
                 };
@@ -678,6 +705,7 @@ impl History {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::forecast::Card;
     use crate::parser::parse_hud_snapshot;
     use std::time::Duration;
 
@@ -933,8 +961,12 @@ mod tests {
         Spot { trainer: "conta".into(), hunt: hunt.into(), level: 300, pokemon: "Tyranitar".into() }
     }
 
+    fn eu(card: Option<Card>) -> ActivePokemon {
+        ActivePokemon { level: 350, card, ..ActivePokemon::default() }
+    }
+
     fn conselho(medidas: &[Medida], aqui: &str) -> (&'static str, String, String) {
-        let a = historico(medidas).outlook(&spot(aqui), 407, &[], DAY).advice;
+        let a = historico(medidas).outlook(&spot(aqui), 407, &eu(None), DAY).advice;
         (a.action, a.title, a.reason)
     }
 
@@ -1011,7 +1043,7 @@ mod tests {
         assert_eq!(conselho(&[("A", DAY, 5, 80e6, 0), ("B", DAY, 2, 900e6, 0)], "A").0, "alone");
         let mut outro = historico(&[("A", DAY, 5, 80e6, 0), ("B", DAY, 5, 900e6, 0)]);
         outro.records[1].pokemon = "Gengar".into();
-        assert_eq!(outro.outlook(&spot("A"), 407, &[], DAY).advice.action, "alone", "só compara o mesmo Pokemon em campo");
+        assert_eq!(outro.outlook(&spot("A"), 407, &eu(None), DAY).advice.action, "alone", "só compara o mesmo Pokemon em campo");
     }
 
     #[test]
@@ -1056,7 +1088,7 @@ mod tests {
         let (mut h, spot) = com_mapa(1_058.0);
         h.learn_day_type(DAY, 0);
         h.bonus.insert("conta".into(), 348.3);
-        let o = h.outlook(&spot, 407, &[], DAY);
+        let o = h.outlook(&spot, 407, &eu(None), DAY);
         // O nível de Tyranitar Nv 900 ainda está bloqueado para a conta.
         assert_eq!(o.calculated.iter().map(|c| c.hunt.as_str()).collect::<Vec<_>>(), ["Larvitar", "Caterpie"]);
         // O jogo previu 105M de XP/h e 761 abates/h para Larvitar com esse bônus.
@@ -1065,7 +1097,7 @@ mod tests {
         assert_eq!((larvitar.source, larvitar.margin.round()), ("calculated", 17.0));
         assert_eq!((o.advice.action, o.advice.title.as_str()), ("test", "Teste Larvitar Nv 290"));
         assert!(o.advice.reason.starts_with("Pelo cálculo, ela deve render "), "{}", o.advice.reason);
-        assert!(o.advice.reason.contains("3 hordas lá confirmam. Os selvagens de lá batem "), "{}", o.advice.reason);
+        assert!(o.advice.reason.ends_with("3 hordas lá confirmam."), "{}", o.advice.reason);
         assert!(!o.advice.reason.contains("Falta a tipagem"));
     }
 
@@ -1073,7 +1105,7 @@ mod tests {
     fn hunt_recem_aberta_ja_vem_calculada_e_a_medida_corrige() {
         let (mut h, mut spot) = com_mapa(1_058.0);
         (spot.hunt, spot.level) = ("Larvitar".into(), 290);
-        let o = h.outlook(&spot, 407, &[], DAY);
+        let o = h.outlook(&spot, 407, &eu(None), DAY);
         assert_eq!((o.advice.action, o.advice.title.as_str()), ("stay", "Fique em Larvitar Nv 290"));
         assert!(o.advice.reason.starts_with("Pelo cálculo, ela rende "), "{}", o.advice.reason);
         assert!(o.advice.reason.contains("Falta a tipagem do dia"));
@@ -1081,14 +1113,14 @@ mod tests {
 
         // Lá rendeu bem menos que o calculado: a medida vence e manda voltar.
         h.records.push(registro(&("Larvitar", DAY, 3, 200.0 * xp_per_kill(290), 0), 290, 200.0));
-        let o = h.outlook(&spot, 407, &[], DAY);
+        let o = h.outlook(&spot, 407, &eu(None), DAY);
         assert_eq!((o.advice.action, o.advice.title.as_str()), ("switch", "Troque para Ancient Pupitar Nv 150"));
     }
 
     #[test]
     fn a_tipagem_do_dia_muda_o_calculo() {
         let (mut h, spot) = com_mapa(1_058.0);
-        let em = |h: &History, hunt: &str, nivel| h.outlook(&spot, nivel, &[], DAY).calculated.into_iter().find(|c| c.hunt == hunt).unwrap();
+        let em = |h: &History, hunt: &str, nivel| h.outlook(&spot, nivel, &eu(None), DAY).calculated.into_iter().find(|c| c.hunt == hunt).unwrap();
         let larvitar = |h: &History| em(h, "Larvitar", 2_000);
         let normal = larvitar(&h).kills_per_hour;
         let caterpie = |h: &History| em(h, "Caterpie", 2_000);
@@ -1126,7 +1158,7 @@ mod tests {
             h.learn_day_type(DAY, VENENO);
             let area = |name: &str, level| Area { name: name.into(), level, others: Vec::new() };
             h.learn_areas(vec![area("Spinarak", 230), area("Forretress", 440), area("Sunkern", 200)]);
-            h.outlook(&em(aqui), 458, &[], DAY).calculated.into_iter().find(|c| c.hunt == hunt).unwrap()
+            h.outlook(&em(aqui), 458, &ActivePokemon { level: 455, ..eu(None) }, DAY).calculated.into_iter().find(|c| c.hunt == hunt).unwrap()
         };
         let perto = |a: f64, b: f64| (a / b - 1.0).abs() < 0.1;
 
@@ -1137,27 +1169,82 @@ mod tests {
         assert!(perto(c.kills_per_hour, 390.0) && perto(c.xp_per_hour, 118.24e6), "{c:?}");
         // Sunkern quase não machuca: não herda o gasto com poções de Forretress.
         let c = calcula(vec![spinarak.clone(), forretress], &spinarak, "Sunkern");
-        assert!(c.coins_per_hour > 1e6, "{c:?}");
+        // Lá, a conta mediu 996 abates e 897 mil Coins por hora.
+        assert!(perto(c.kills_per_hour, 996.0) && perto(c.coins_per_hour, 897_200.0), "{c:?}");
+    }
+
+    /// Uma conta de verdade com o cartão "P2 IV 162 Q 1,600", em um dia de Veneno, com hunts que ela conhece.
+    fn com_cartao(pokemon: &str, level: u32, hunts: &[(&str, u32)]) -> (History, Spot, ActivePokemon) {
+        let mut h = History::default();
+        h.learn_day_type(DAY, 7);
+        h.learn_areas(hunts.iter().map(|&(name, level)| Area { name: name.into(), level, others: Vec::new() }).collect());
+        let spot = Spot { trainer: "conta".into(), hunt: hunts[0].0.into(), level: hunts[0].1, pokemon: pokemon.into() };
+        (h, spot, ActivePokemon { level, ..eu(Some(Card::new(2, 1.6, 162.0, false, false))) })
+    }
+
+    #[test]
+    fn o_cartao_dispensa_esperar_hordas() {
+        let (mut h, spot, me) = com_cartao("Blastoise", 562, &[("Larvitar", 290), ("Numel", 500), ("Sunkern", 200)]);
+        let o = h.outlook(&spot, 564, &me, DAY);
+        assert_eq!((o.advice.action, o.advice.title.as_str()), ("test", "Teste Numel Nv 500"));
+        assert_eq!(o.calculated.len(), 3, "a hunt atual também vem calculada");
+
+        // Larvitar é fácil para ele, e a medida sozinha não mostraria a força.
+        h.records.push(Record { pokemon: "Blastoise".into(), ..registro(&("Larvitar", DAY, 60, 967.0 * xp_per_kill(290), 1_110_000), 290, 967.0) });
+        let o = h.outlook(&spot, 564, &me, DAY);
+        assert_eq!(o.advice.title, "Teste Numel Nv 500");
+        assert!(o.advice.warn_about.is_some());
+        let sem_cartao = ActivePokemon { card: None, ..me };
+        let fraco = h.outlook(&spot, 564, &sem_cartao, DAY).calculated[0].kills_per_hour;
+        assert!(o.calculated[0].kills_per_hour > 1.05 * fraco, "{fraco}");
+    }
+
+    #[test]
+    fn hunts_que_derrubam_o_pokemon_ficam_de_fora() {
+        let hunts = [("Parasect", 50), ("Magneton", 80), ("Vileplume", 70), ("Venomoth", 60), ("Tangela", 50)];
+        let (mut h, spot, me) = com_cartao("Charizard", 85, &hunts);
+        h.records.push(Record { pokemon: "Charizard".into(), ..registro(&("Parasect", DAY, 13, 823.0 * xp_per_kill(50), 240_800), 50, 823.0) });
+        let calculadas = h.outlook(&spot, 85, &me, DAY).calculated;
+        assert!(!calculadas.is_empty() && calculadas.iter().all(|c| c.hunt != "Magneton"), "{calculadas:?}");
+        // O que ele perde em poções nunca passa muito do que a hunt paga.
+        assert!(calculadas.iter().all(|c| c.coins_per_hour > -200_000.0), "{calculadas:?}");
+    }
+
+    #[test]
+    fn medida_muito_diferente_corrige_o_cartao() {
+        let (mut h, spot, me) = com_cartao("Charizard", 455, &[("Forretress", 440), ("Spinarak", 230)]);
+        let spinarak = |h: &History| h.outlook(&spot, 458, &me, DAY).calculated.into_iter().find(|c| c.hunt == "Spinarak").unwrap();
+        let mede = |kills_h: f64| Record { pokemon: "Charizard".into(), ..registro(&("Forretress", DAY, 8, kills_h * xp_per_kill(440), 0), 440, kills_h) };
+        let cartao = spinarak(&h);
+        h.records = vec![mede(390.0)];
+        assert_eq!(spinarak(&h).kills_per_hour, cartao.kills_per_hour, "a medida confirma o cartão");
+        // Um golpe ensinado por TM não aparece no cartão.
+        h.records = vec![mede(650.0)];
+        assert!(spinarak(&h).kills_per_hour > 1.03 * cartao.kills_per_hour);
+        assert!(spinarak(&h).margin > cartao.margin);
+        // A medida de ontem é de quando o Pokemon era mais fraco.
+        h.records[0].day = DAY - 1;
+        assert_eq!(spinarak(&h).kills_per_hour, cartao.kills_per_hour);
     }
 
     #[test]
     fn quem_ja_cai_aqui_nao_vai_para_onde_batem_mais_forte() {
         let (mut h, spot) = com_mapa(1_058.0);
         h.records[0].exits = 2;
-        assert_eq!(h.outlook(&spot, 407, &[], DAY).advice.action, "stay");
+        assert_eq!(h.outlook(&spot, 407, &eu(None), DAY).advice.action, "stay");
     }
 
     #[test]
     fn hunt_facil_demais_nao_vira_recomendacao_de_ficar() {
         let (mut h, spot) = com_mapa(960.0);
         // Larvitar ainda vence, mesmo calculada com a força mínima.
-        assert_eq!(h.outlook(&spot, 407, &[], DAY).advice.title, "Teste Larvitar Nv 290");
+        assert_eq!(h.outlook(&spot, 407, &eu(None), DAY).advice.title, "Teste Larvitar Nv 290");
         h.records[0] = registro(&("Caterpie", DAY, 5, 960.0 * xp_per_kill(20), 0), 20, 960.0);
         let facil = Spot { hunt: "Caterpie".into(), level: 20, ..spot.clone() };
-        assert_eq!(h.outlook(&facil, 407, &[], DAY).advice.title, "Hunt fácil demais para comparar");
+        assert_eq!(h.outlook(&facil, 407, &eu(None), DAY).advice.title, "Hunt fácil demais para comparar");
         // Uma medida em hunt difícil resolve, mesmo de volta à fácil.
         h.records.push(registro(&("Larvitar", DAY, 3, 500.0 * xp_per_kill(290), 0), 290, 500.0));
-        let o = h.outlook(&facil, 407, &[], DAY);
+        let o = h.outlook(&facil, 407, &eu(None), DAY);
         assert_eq!(o.advice.title, "Troque para Larvitar Nv 290");
         assert_eq!(o.calculated[0].hunt, "Ancient Pupitar");
     }
@@ -1166,7 +1253,7 @@ mod tests {
     fn outland_de_outro_numero_e_a_mesma_hunt() {
         let (h, mut spot) = com_mapa(1_058.0);
         spot.hunt = "Ancient Pupitar · Outland 3".into();
-        let o = h.outlook(&spot, 407, &[], DAY);
+        let o = h.outlook(&spot, 407, &eu(None), DAY);
         assert_eq!(o.advice.title, "Teste Larvitar Nv 290");
         assert!(!o.advice.reason.contains("mais XP/h que Ancient Pupitar Nv"), "{}", o.advice.reason);
     }
@@ -1176,7 +1263,7 @@ mod tests {
         let (mut h, mut spot) = com_mapa(1_058.0);
         (spot.hunt, spot.level) = ("Larvitar".into(), 290);
         h.learn_areas(vec![Area { name: "Ancient Pupitar".into(), level: 160, others: Vec::new() }]);
-        let nomes = h.outlook(&spot, 407, &[], DAY).calculated.into_iter().map(|c| (c.hunt, c.level)).collect::<Vec<_>>();
+        let nomes = h.outlook(&spot, 407, &eu(None), DAY).calculated.into_iter().map(|c| (c.hunt, c.level)).collect::<Vec<_>>();
         assert!(nomes.contains(&("Ancient Pupitar".into(), 160)), "{nomes:?}");
     }
 
@@ -1185,8 +1272,8 @@ mod tests {
         let (mut h, mut spot) = com_mapa(1_058.0);
         spot.pokemon = "Godzilla".into();
         h.records[0].pokemon = "Godzilla".into();
-        assert!(h.outlook(&spot, 407, &[], DAY).calculated.is_empty());
-        assert_eq!(h.outlook(&spot, 407, &[PEDRA, 15], DAY).calculated.len(), 2);
+        assert!(h.outlook(&spot, 407, &eu(None), DAY).calculated.is_empty());
+        assert_eq!(h.outlook(&spot, 407, &ActivePokemon { types: vec![PEDRA, 15], ..eu(None) }, DAY).calculated.len(), 2);
     }
 
     #[test]

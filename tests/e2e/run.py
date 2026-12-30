@@ -255,6 +255,10 @@ def confere(d):
     ok("rendimento medido por hunt", len(hunts) == 1 and (h.get("hunt"), h.get("level"), h.get("pokemon")) == ("Larvitar", 290, "Tyranitar")
        and abs(h["xp_per_hour"] / 360e6 - 1) < 0.1 and abs(h["coins_per_hour"] / -360e3 - 1) < 0.1, hunts)
     ok("painel mostra a hunt medida", "Larvitar Nv 290" in d.get("huntsNaTela", "") and re.search("medindo|medido ±", d.get("huntsNaTela", "")), repr(d.get("huntsNaTela")))
+    cedo = d.get("cedo") or {}
+    calculadas = [(c["hunt"], c["source"]) for c in (cedo.get("outlook") or {}).get("calculated", [])]
+    ok("calcula pelo cartão do Pokemon, sem esperar 3 hordas",
+       ("Larvitar", "calculated") in calculadas and all(x["source"] == "measuring" for x in cedo["hunts"]), cedo)
     ok("histórico de hunts continua depois de reabrir", [x["hunt"] for x in r.get("hunts") or []] == ["Larvitar"])
     alertas = d.get("alertas") or []
     ok("alerta de conta aberta em outro lugar", any(a["conta"] == 2 and a["nivel"] == "err" for a in alertas))
