@@ -103,7 +103,7 @@ No Linux, o sistema pede a senha do computador. Quem tem a versão 0.1.0 precisa
 | Produção parada | A conta está há 5 minutos sem ganhar XP. |
 | Hunt não voltou | Uma conta que estava caçando foi reaberta e, em 2 minutos, não voltou para a hunt. |
 | Suprimentos baixos | Menos de 5 poções, 10 Pokébolas ou 5 revives. |
-| Outra hunt rende mais | Uma hunt já medida com o mesmo Pokemon rende mais que a atual. Só recomenda, não troca |
+| Outra hunt rende mais | Uma hunt já medida com o mesmo Pokemon rende mais que a atual. O app só recomenda, não troca. |
 
 Os tempos e quantidades de produção parada e suprimentos podem ser mudados em **⚙️ Configurações**. Lá também dá para desligar o recarregamento automático e os avisos de conexão e de hunt.
 
