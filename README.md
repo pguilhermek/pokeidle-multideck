@@ -120,13 +120,21 @@ Medido com uma conta real em um notebook com Ryzen 5 3500U e Debian 13. O result
 
 A memória não cai muito no stand-by porque a página precisa continuar carregada para a conta não desconectar. Para 4 contas ligadas, a estimativa é de 2,5 a 3 GB.
 
+## Convite do autor
+
+O jogo tem um programa de indicação. O botão **Criar conta nova** abre o pokeidle.io pelo [convite do autor do app](https://pokeidle.io/?ref=4P35HR5). Se você criar a conta por ali, o autor ganha do jogo uma parte do que ela comprar em diamantes e depositar em gemas. É uma forma de apoiar o projeto.
+
+- **É opcional.** Clique em **Não usar o convite**, abaixo do botão, ou desligue em **⚙️ Configurações**.
+- **Contas que já existem não mudam.** O botão **Iniciar** abre o jogo sem convite.
+- **O convite de outra pessoa é respeitado.** Se você já abriu o link de alguém naquele espaço do app, ele continua valendo.
+
 ## Privacidade e segurança
 
 - **Sua senha não passa pelo app.** Você a digita na página do jogo, e o app não a lê nem guarda. O que fica salvo é a sessão, como em um navegador.
 - **Tudo fica no seu computador**, em uma pasta do seu usuário:
   - Windows: `%APPDATA%\PokeIdleMulti`
   - Linux: `~/.local/share/pokeidle-multideck`
-- **O app não coleta nem envia dados para o autor.** Ele consulta o GitHub para saber se há versão nova. Também abre o pokeidle.io, a Twitch ou o Kick quando você usa as lives, e o Discord quando você configura um webhook. Esses sites têm as próprias regras de privacidade.
+- **O app não coleta nem envia dados para o autor.** Se você usar o convite, o jogo registra a indicação e a mostra ao autor. O app consulta o GitHub para saber se há versão nova. Também abre o pokeidle.io, a Twitch ou o Kick quando você usa as lives, e o Discord quando você configura um webhook. Esses sites têm as próprias regras de privacidade.
 - **Não compartilhe essa pasta.** Ela contém as suas sessões e o webhook. Apagar a pasta remove os logins e as configurações.
 
 ## Dúvidas

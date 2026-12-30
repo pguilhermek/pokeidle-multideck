@@ -235,7 +235,21 @@ function renderViewportBg() {
         <h3>Slot ${s.id} — ${slotDisplayName(s)}</h3>
         <p>Sessão 100% isolada (cookies e login próprios). Desligado para economizar RAM até você iniciar.</p>
         <button class="start-big-btn" data-start="${s.id}">▶ Iniciar Conta ${s.id}</button>
+        <div class="signup">
+          <button class="mini-btn" data-signup>Criar conta nova</button>
+          ${
+            state.config?.invite_on_signup
+              ? `<p>Abre pelo convite do autor do app, que ganha uma parte do que a conta comprar ou depositar no jogo. <button class="link-btn" data-no-invite>Não usar o convite</button></p>`
+              : `<p>Abre o site do jogo sem convite.</p>`
+          }
+        </div>
       `;
+      card.querySelector("[data-signup]").addEventListener("click", () => startSlot(s.id, false, true));
+      card.querySelector("[data-no-invite]")?.addEventListener("click", async () => {
+        $("cfgInviteOnSignup").checked = false;
+        await saveSettingsForm();
+        renderViewportBg();
+      });
       card.querySelector("[data-start]").addEventListener("click", () => startSlot(s.id));
     } else {
       card.innerHTML = `<h3>Carregando Slot ${s.id}...</h3>`;
@@ -353,7 +367,7 @@ function renderAll() {
   renderSystemBar();
 }
 
-async function startSlot(slotId, wasHunting = false) {
+async function startSlot(slotId, wasHunting = false, newAccount = false) {
   const s = state.slots[slotId - 1];
   s.running = true;
   s.hunting = wasHunting;
@@ -362,7 +376,7 @@ async function startSlot(slotId, wasHunting = false) {
   state.focusedSlot = slotId;
   renderAll();
   try {
-    await invoke("start_slot", { slotId, wasHunting });
+    await invoke("start_slot", { slotId, wasHunting, newAccount });
     // A página nasce com som, zoom e Eco padrão: reaplica o que os botões mostram.
     await invoke("set_slot_mute", { slotId, muted: s.muted });
     await invoke("set_slot_zoom", { slotId, zoom: s.zoom });
@@ -420,6 +434,7 @@ async function loadSettingsForm() {
   $("cfgReduceAnimations").checked = cfg.reduce_animations;
   $("cfgStartMuted").checked = cfg.start_muted;
   $("cfgReopenAccounts").checked = cfg.reopen_accounts;
+  $("cfgInviteOnSignup").checked = cfg.invite_on_signup;
   $("cfgPollSeconds").value = cfg.poll_seconds;
   $("cfgAlertConflict").checked = cfg.alert_conflict;
   $("cfgAlertDisconnect").checked = cfg.alert_disconnect;
@@ -439,6 +454,7 @@ async function saveSettingsForm() {
     reduce_animations: $("cfgReduceAnimations").checked,
     start_muted: $("cfgStartMuted").checked,
     reopen_accounts: $("cfgReopenAccounts").checked,
+    invite_on_signup: $("cfgInviteOnSignup").checked,
     poll_seconds: Math.max(5, Math.min(60, parseInt($("cfgPollSeconds").value, 10) || 10)),
     alert_conflict: $("cfgAlertConflict").checked,
     alert_disconnect: $("cfgAlertDisconnect").checked,

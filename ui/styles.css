@@ -360,6 +360,34 @@ html, body {
   filter: brightness(1.12);
 }
 
+/* O botão e o aviso do convite somem juntos quando o espaço é pequeno demais para os dois. */
+.viewport-bg > .empty-slot-card {
+  container-type: size;
+}
+
+.signup {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.signup p {
+  font-size: 11px;
+}
+
+.signup .link-btn {
+  padding: 0;
+  text-decoration: underline;
+}
+
+@container (max-height: 215px) {
+  .signup {
+    display: none;
+  }
+}
+
 /* SIDE DRAWER */
 .side-drawer {
   width: var(--drawer-w);

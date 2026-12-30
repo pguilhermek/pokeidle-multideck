@@ -53,6 +53,13 @@
     diario.porta = state.config.nicknames[2];
     diario.webhook = state.config.discord_webhook_url;
     diario.apelido1 = state.config.nicknames[0];
+    // Só confere a tela: clicar em "Criar conta nova" abriria o convite de verdade no site do jogo.
+    const aviso = () => document.querySelector(".signup p").textContent;
+    diario.convite = { ligado: aviso() };
+    document.querySelector("[data-no-invite]").click();
+    while (document.querySelector("[data-no-invite]")) await espera(50);
+    diario.convite.desligado = aviso();
+    diario.convite.salvo = (await invoke("get_config")).invite_on_signup;
     for (const id of [1, 2, 3, 4]) {
       await passo(`iniciar conta ${id}`, startSlot(id));
       if (!state.slots[id - 1].running) throw new Error(`conta ${id} não iniciou`);

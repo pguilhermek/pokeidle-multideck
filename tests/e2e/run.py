@@ -198,6 +198,9 @@ def confere(d):
     ok("roteiro chegou ao fim sem erro", bool(d.get("fim")) and not d.get("erros"), d.get("erros") or "")
     ok("app continuou aberto", d.get("app_vivo") is True)
     ok("configuração de versão antiga foi mantida", d.get("webhook") == WEBHOOK and d.get("apelido1") == "Principal")
+    convite = d.get("convite") or {}
+    ok("o convite é avisado e dá para desligar", "convite do autor" in convite.get("ligado", "")
+       and "sem convite" in convite.get("desligado", "") and convite.get("salvo") is False, "" if convite else "não aconteceu")
     ok("abrir de novo não cria segunda cópia", d.get("segunda_copia_fechou") is True)
 
     for conta in "1234":

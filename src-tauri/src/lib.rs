@@ -6,6 +6,7 @@ mod update;
 use alerts::{send_discord_webhook, AlertEvent};
 use config::{load_config, load_session, profile_dir, save_config as persist_config, save_session as persist_session, AppConfig,
     LayoutRequest, Session};
+use pokeidle_core::invite::start_page;
 use pokeidle_core::parser::{parse_hud_snapshot, SlotTelemetry};
 use pokeidle_core::watchdog::{Decision, WatchdogSettings, WatchdogSlot};
 use serde::Deserialize;
@@ -351,12 +352,14 @@ fn update_layout(app: AppHandle, state: State<'_, Arc<SharedState>>, req: Layout
 
 // Precisa ser `async`: no Windows, criar uma WebView em comando síncrono congela o app.
 // `was_hunting`: a conta está sendo reaberta e caçava antes, então avisa se a hunt não voltar.
+// `new_account`: a pessoa clicou em "Criar conta nova".
 #[tauri::command]
 async fn start_slot(
     app: AppHandle,
     state: State<'_, Arc<SharedState>>,
     slot_id: u8,
     was_hunting: bool,
+    new_account: bool,
 ) -> Result<(), String> {
     if !(1..=4).contains(&slot_id) {
         return Err("Slot inválido".into());
@@ -369,15 +372,20 @@ async fn start_slot(
     }
 
     let win = app.get_window("main").ok_or("Janela principal não encontrada")?;
-    let url = Url::parse("https://pokeidle.io/").map_err(|e| e.to_string())?;
     let cfg = state.config.lock().unwrap().clone();
+    let (page, script) = start_page(new_account, cfg.invite_on_signup);
+    let url = Url::parse(page).map_err(|e| e.to_string())?;
+    let mut builder = WebviewBuilder::new(&label, WebviewUrl::External(url))
+        .data_directory(profile_dir(&label))
+        .additional_browser_args(platform::browser_args())
+        .zoom_hotkeys_enabled(true);
+    if let Some(script) = script {
+        builder = builder.initialization_script(script);
+    }
 
     let wv = win
         .add_child(
-            WebviewBuilder::new(&label, WebviewUrl::External(url))
-                .data_directory(profile_dir(&label))
-                .additional_browser_args(platform::browser_args())
-                .zoom_hotkeys_enabled(true),
+            builder,
             LogicalPosition::new(GAP, TOP_BAR_H + GAP),
             LogicalSize::new(800.0, 500.0),
         )

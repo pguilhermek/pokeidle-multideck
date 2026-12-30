@@ -14,6 +14,8 @@ pub struct AppConfig {
     pub start_muted: bool,
     /// Ao abrir o app, religa as contas que estavam ligadas.
     pub reopen_accounts: bool,
+    /// "Criar conta nova" abre o jogo pelo convite do autor do app.
+    pub invite_on_signup: bool,
     pub poll_seconds: u64,
     pub alert_conflict: bool,
     pub alert_disconnect: bool,
@@ -35,6 +37,7 @@ impl Default for AppConfig {
             reduce_animations: true,
             start_muted: false,
             reopen_accounts: true,
+            invite_on_signup: true,
             poll_seconds: 10,
             alert_conflict: true,
             alert_disconnect: true,

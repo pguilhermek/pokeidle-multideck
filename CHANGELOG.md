@@ -1,5 +1,10 @@
 # Versões
 
+## 0.1.2
+
+- Botão **Criar conta nova** nos espaços desligados. Ele abre o jogo pelo convite do autor do app, que ganha uma parte do que a conta criada comprar ou depositar. O aviso fica ao lado do botão, e dá para desligar ali mesmo ou em ⚙️ Configurações.
+- Contas que já existem abrem como antes, sem convite.
+
 ## 0.1.1
 
 - O app procura versões novas ao abrir e a cada 4 horas, baixa com as contas rodando e avisa quando está pronta. Você escolhe entre atualizar agora ou ao fechar. Ele nunca reinicia sozinho.
