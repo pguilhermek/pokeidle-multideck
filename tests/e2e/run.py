@@ -240,6 +240,12 @@ def confere(d):
     lido = {k: c1.get(k) for k in ("treinador", "nivel", "xp", "bolas", "pocoes", "revives")}
     esperado = {"treinador": "treinador_teste", "nivel": "407", "xp": 69873525, "bolas": 48, "pocoes": 22, "revives": 44}
     ok("leitura do HUD", lido == esperado, "" if lido == esperado else lido)
+    hunts = d.get("hunts") or [{}]
+    h = hunts[0]
+    ok("rendimento medido por hunt", len(hunts) == 1 and (h.get("hunt"), h.get("level"), h.get("pokemon")) == ("Larvitar", 290, "Tyranitar")
+       and abs(h["xp_per_hour"] / 360e6 - 1) < 0.1 and abs(h["coins_per_hour"] / -360e3 - 1) < 0.1, hunts)
+    ok("painel mostra a hunt medida", "Larvitar Nv 290" in d.get("huntsNaTela", "") and "medindo" in d.get("huntsNaTela", ""), repr(d.get("huntsNaTela")))
+    ok("histórico de hunts continua depois de reabrir", [x["hunt"] for x in r.get("hunts") or []] == ["Larvitar"])
     alertas = d.get("alertas") or []
     ok("alerta de conta aberta em outro lugar", any(a["conta"] == 2 and a["nivel"] == "err" for a in alertas))
     ok("nenhum alerta falso nas outras contas", all(a["conta"] == 2 for a in alertas), "" if all(a["conta"] == 2 for a in alertas) else alertas)

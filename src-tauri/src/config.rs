@@ -1,3 +1,4 @@
+use pokeidle_core::hunts::History;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -142,12 +143,34 @@ pub fn load_session() -> Session {
         .unwrap_or_default()
 }
 
-/// Grava em outro arquivo e troca, para uma queda de energia não deixar o arquivo pela metade.
 pub fn save_session(session: &Session) -> Result<(), String> {
-    let path = session_path();
+    write_whole(&session_path(), session)
+}
+
+/// Grava em outro arquivo e troca, para uma queda de energia não deixar o arquivo pela metade.
+fn write_whole(path: &Path, value: &impl Serialize) -> Result<(), String> {
     let temp = path.with_extension("tmp");
-    let json = serde_json::to_string(session).map_err(|e| e.to_string())?;
-    fs::write(&temp, json).and_then(|_| fs::rename(&temp, &path)).map_err(|e| e.to_string())
+    let json = serde_json::to_string(value).map_err(|e| e.to_string())?;
+    fs::write(&temp, json).and_then(|_| fs::rename(&temp, path)).map_err(|e| e.to_string())
+}
+
+fn hunts_path() -> PathBuf {
+    app_data_root().join("hunts.json")
+}
+
+pub fn load_hunts() -> History {
+    let Ok(raw) = fs::read_to_string(hunts_path()) else {
+        return History::default();
+    };
+    serde_json::from_str(&raw).unwrap_or_else(|_| {
+        // Começa outro sem apagar o que não conseguiu ler.
+        let _ = fs::rename(hunts_path(), hunts_path().with_extension("ilegivel"));
+        History::default()
+    })
+}
+
+pub fn save_hunts(history: &History) -> Result<(), String> {
+    write_whole(&hunts_path(), history)
 }
 
 pub fn load_config() -> AppConfig {

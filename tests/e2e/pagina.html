@@ -2,15 +2,24 @@
 <canvas id="c" width="400" height="200"></canvas>
 <pre id="hud">treinador_teste
 Nv 407
+EQUIPE
+Tyranitar Nv 350
+poder 12.345
+MODO ECONOMIA
 Larvitar · nível 290
+SESSÃO
+XP
++348,3%
+7:56
+caçando
 XP TREINADOR
-9.243.588
+<span id="xp">9.243.588</span>
 69.873.525/h
 LUCRO LÍQUIDO
-69.253
+<span id="lucro">69.253</span>
 523.493/h
 ABATES
-67
+<span id="abates">67</span>
 506/h
 CAPTURAS
 0
@@ -33,13 +42,22 @@ Revives</pre>
     requestAnimationFrame(desenha);
   })();
   setInterval(() => batidas++, 100);
+  // Um abate por segundo, com o mesmo formato de número do jogo.
+  const comeco = Date.now();
+  setInterval(() => {
+    const n = Math.floor((Date.now() - comeco) / 1000);
+    const mostra = (el, v) => (el.textContent = v.toLocaleString("pt-BR"));
+    mostra(xp, 9243588 + n * 100000);
+    mostra(lucro, 69253 - n * 100);
+    mostra(abates, 67 + n);
+  }, 250);
   setInterval(async () => {
     const reduz = matchMedia("(prefers-reduced-motion: reduce)").matches;
     const limite = performance.memory?.jsHeapSizeLimit ?? 0;
     const r = await fetch(`/sinal?conta=${conta}&quadros=${quadros}&batidas=${batidas}&estado=${document.visibilityState}&reduz=${reduz}&limite=${limite}`);
     if ((await r.text()) === "conflito" && !hud.dataset.conflito) {
       hud.dataset.conflito = 1;
-      hud.textContent += "\nCONTA ABERTA EM OUTRO LUGAR";
+      hud.append("\nCONTA ABERTA EM OUTRO LUGAR");
     }
   }, 500);
 </script>

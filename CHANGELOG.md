@@ -1,5 +1,10 @@
 # Versões
 
+## Próxima versão
+
+- **Rendimento por hunt** no Painel: XP/h, lucro/h, tempo medido e idas ao Centro de cada hunt, com histórico de 30 dias por conta. Precisa do Modo Economia ligado no jogo ou do painel Sessão aberto. O app só lê e mostra: não troca de hunt.
+- O painel mostra o nome completo das hunts de Outland. Antes, aparecia só a Outland, sem o Pokemon.
+
 ## 0.1.1
 
 - O app procura versões novas ao abrir e a cada 4 horas, baixa com as contas rodando e avisa quando está pronta. Você escolhe entre atualizar agora ou ao fechar. Ele nunca reinicia sozinho.

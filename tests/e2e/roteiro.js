@@ -43,6 +43,7 @@
       diario.reabertas = state.slots.filter((s) => s.running).map((s) => s.id);
       diario.foco = state.focusedSlot;
       diario.som = state.slots.map((s) => s.muted);
+      diario.hunts = await invoke("get_hunts", { trainer: "treinador_teste" });
       diario.fim = true;
       await grava();
       return;
@@ -82,6 +83,10 @@
     await stopSlot(2);
     await invoke("poll_now");
     await fase("conta_2_desligada", 4000);
+    diario.hunts = await invoke("get_hunts", { trainer: "treinador_teste" });
+    state.drawer = "dashboard";
+    renderAll();
+    diario.huntsNaTela = $("huntsList").innerText;
   } catch (e) {
     diario.erros.push(String(e));
   }

@@ -4,8 +4,9 @@ mod platform;
 mod update;
 
 use alerts::{send_discord_webhook, AlertEvent};
-use config::{load_config, load_session, profile_dir, save_config as persist_config, save_session as persist_session, AppConfig,
-    LayoutRequest, Session};
+use config::{load_config, load_hunts, load_session, profile_dir, save_config as persist_config, save_hunts, save_session as persist_session,
+    AppConfig, LayoutRequest, Session};
+use pokeidle_core::hunts::{game_day, History, HuntMeter, HuntSummary};
 use pokeidle_core::parser::{parse_hud_snapshot, SlotTelemetry};
 use pokeidle_core::watchdog::{Decision, WatchdogSettings, WatchdogSlot};
 use serde::Deserialize;
@@ -25,12 +26,14 @@ const BOT_BAR_H: f64 = 26.0;
 const DRAWER_W: f64 = 360.0;
 const LIVES_CHROME_H: f64 = 68.0;
 const GAP: f64 = 2.0;
+const SAVE_HUNTS_EVERY: Duration = Duration::from_secs(30);
 
 struct SharedState {
     config: Mutex<AppConfig>,
     layout: Mutex<LayoutRequest>,
     active_slots: Mutex<[bool; 4]>,
     watchdog: Mutex<[WatchdogSlot; 4]>,
+    hunts: Mutex<HuntTracker>,
     quitting: Mutex<bool>,
     in_tray: Mutex<bool>,
     /// Preferência "Eco RAM" de cada conta, aplicada quando ela está na tela.
@@ -40,6 +43,13 @@ struct SharedState {
     /// Serializa abrir/fechar WebViews. Só pode ser travado em comandos `async`:
     /// travar na thread da janela congelaria o app.
     webview_ops: Mutex<()>,
+}
+
+/// Rendimento medido por hunt, só com o que as contas já mostram na tela.
+struct HuntTracker {
+    meters: [HuntMeter; 4],
+    history: History,
+    unsaved: bool,
 }
 
 fn slot_label(slot_id: u8) -> String {
@@ -122,7 +132,18 @@ fn apply_decision(app: &AppHandle, cfg: &AppConfig, slot_id: u8, decision: Decis
     }
 }
 
+fn today() -> i64 {
+    game_day(chrono::Utc::now().timestamp())
+}
+
 fn process_telemetry(app: &AppHandle, state: &Arc<SharedState>, t: SlotTelemetry) {
+    {
+        let mut hunts = state.hunts.lock().unwrap();
+        if let Some(sample) = hunts.meters[(t.slot_id - 1) as usize].on_telemetry(&t, Instant::now()) {
+            hunts.history.add(sample, today());
+            hunts.unsaved = true;
+        }
+    }
     let _ = app.emit_to("shell", "slot-telemetry", &t);
 
     let cfg = state.config.lock().unwrap().clone();
@@ -334,6 +355,11 @@ fn save_config(app: AppHandle, state: State<'_, Arc<SharedState>>, config: AppCo
 }
 
 #[tauri::command]
+fn get_hunts(state: State<'_, Arc<SharedState>>, trainer: String) -> Vec<HuntSummary> {
+    state.hunts.lock().unwrap().history.summary(&trainer, today())
+}
+
+#[tauri::command]
 fn get_session() -> Session {
     load_session()
 }
@@ -396,6 +422,7 @@ async fn start_slot(
         watchdog.expect_hunt(Instant::now());
     }
     state.watchdog.lock().unwrap()[(slot_id - 1) as usize] = watchdog;
+    state.hunts.lock().unwrap().meters[(slot_id - 1) as usize] = HuntMeter::default();
 
     let layout = state.layout.lock().unwrap().clone();
     apply_layout_internal(&app, &layout);
@@ -552,6 +579,7 @@ pub fn run() {
             WatchdogSlot::default(),
             WatchdogSlot::default(),
         ]),
+        hunts: Mutex::new(HuntTracker { meters: Default::default(), history: load_hunts(), unsaved: false }),
         quitting: Mutex::new(false),
         in_tray: Mutex::new(false),
         eco: Mutex::new([false; 4]),
@@ -571,6 +599,7 @@ pub fn run() {
             get_config,
             platform_features,
             save_config,
+            get_hunts,
             get_session,
             save_session,
             update::update_status,
@@ -687,6 +716,7 @@ pub fn run() {
             // Background Watchdog + System RAM Monitor thread
             let handle_bg = app.handle().clone();
             let state_bg = shared_setup.clone();
+            let mut hunts_saved = Instant::now();
             std::thread::spawn(move || loop {
                 let poll_secs = state_bg.config.lock().unwrap().poll_seconds.clamp(5, 60);
                 std::thread::sleep(Duration::from_secs(poll_secs));
@@ -695,6 +725,14 @@ pub fn run() {
                 let _ = handle_bg.emit_to("shell", "system-stats", &stats);
 
                 poll_active_slots(&handle_bg, &state_bg);
+
+                if hunts_saved.elapsed() >= SAVE_HUNTS_EVERY {
+                    hunts_saved = Instant::now();
+                    let mut hunts = state_bg.hunts.lock().unwrap();
+                    if hunts.unsaved {
+                        hunts.unsaved = save_hunts(&hunts.history).is_err();
+                    }
+                }
             });
 
             Ok(())
