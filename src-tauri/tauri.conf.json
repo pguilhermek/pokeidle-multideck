@@ -24,7 +24,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDU5NjIzNzNDRDUyMkIxMzAKUldRd3NTTFZQRGRpV2NRWmVtejcxNDZRNWdlUTBkMUZIVFNnT01YckhsKzFZK1dOQmVVdEdpQVcK",
       "endpoints": ["https://github.com/pguilhermek/pokeidle-multideck/releases/latest/download/latest.json"],
       "windows": { "installMode": "passive" }
     }

@@ -93,14 +93,14 @@ jobs:
         with:
           workspaces: src-tauri
           cache-on-failure: true
-      # Só uma versão publicada é assinada; os envios normais não precisam da chave.
+      # Só a versão publicada e o disparo manual, que serve de ensaio, são assinados.
       - name: Gerar instaladores
         shell: bash
         env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
         run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+          if [[ "$GITHUB_REF" == refs/tags/v* || "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
             if grep -q '"pubkey": ""' src-tauri/tauri.conf.json || [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
               echo "falta a chave de assinatura: veja 'Chave das atualizações' no CONTRIBUTING.md"; exit 1
             fi
