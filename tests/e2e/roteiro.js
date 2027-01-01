@@ -3,7 +3,7 @@
 (async () => {
   const espera = (ms) => new Promise((r) => setTimeout(r, ms));
   const janela = window.__TAURI__.window.getCurrentWindow();
-  const diario = { fases: {}, erros: [], porta: null };
+  const diario = { fases: {}, erros: [] };
 
   const grava = async () => {
     const cfg = await invoke("get_config");
@@ -51,13 +51,11 @@
     diario.passo = "roteiro começou";
     await grava();
     await espera(500);
-    diario.porta = state.config.nicknames[2];
     diario.webhook = state.config.discord_webhook_url;
     diario.apelido1 = state.config.nicknames[0];
     for (const id of [1, 2, 3, 4]) {
       await passo(`iniciar conta ${id}`, startSlot(id));
       if (!state.slots[id - 1].running) throw new Error(`conta ${id} não iniciou`);
-      await invoke("navigate_slot", { slotId: id, url: `http://127.0.0.1:${diario.porta}/?conta=${id}` });
     }
     await mostra("1x1", 1);
     // Máquinas lentas e sem placa de vídeo levam vários segundos até o primeiro desenho.
@@ -116,6 +114,16 @@
     // De volta à conta 1: a próxima leitura salva a conta em foco, e o run.py confere isso ao reabrir.
     state.focusedSlot = 1;
     renderAll();
+    // A conta 3 trava de vez. O vigia espera 60 s antes de agir, e todas precisam voltar.
+    const recarregou = () => state.events.some((e) => e.message.includes("não respondia"));
+    for (let i = 0; i < 100 && !recarregou(); i++) {
+      if (i % 10 === 0) {
+        diario.passo = `conta travada ${i}`;
+        await grava();
+      }
+      await espera(1000);
+    }
+    await fase("depois_de_travar", 12000);
   } catch (e) {
     diario.erros.push(String(e));
   }

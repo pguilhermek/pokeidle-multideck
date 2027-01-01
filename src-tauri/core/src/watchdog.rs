@@ -4,6 +4,8 @@ use std::time::Instant;
 
 /// Tempo preso (reconectando, tela branca ou página sem responder) até recarregar.
 const STUCK_RELOAD_SECS: u64 = 60;
+/// Uma página saudável responde em milésimos de segundo.
+const NO_ANSWER_SECS: u64 = 3;
 const DISCONNECT_ALERT_SECS: u64 = 20;
 const RELOAD_COOLDOWN_SECS: u64 = 180;
 /// Tempo para uma conta reaberta voltar a mostrar a hunt.
@@ -79,6 +81,18 @@ impl WatchdogSlot {
     /// Chamar ao reabrir uma conta que estava caçando.
     pub fn expect_hunt(&mut self, now: Instant) {
         self.hunt_expected_since = Some(now);
+    }
+
+    pub fn is_silent(&self, now: Instant) -> bool {
+        self.waiting_since.is_some_and(|since| now.duration_since(since).as_secs() >= NO_ANSWER_SECS)
+    }
+
+    /// As contas dividem um processo, então uma travada para as outras e todas voltam juntas.
+    /// Chamar nas que foram recarregadas com ela, para não derrubarem o processo novo em seguida.
+    pub fn reloaded_with_another(&mut self, now: Instant) {
+        self.last_reload = Some(now);
+        self.stuck_since = None;
+        self.waiting_since = None;
     }
 
     /// Chamar toda vez que uma leitura é pedida à página.
@@ -230,6 +244,20 @@ impl WatchdogSlot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn conta_recarregada_junto_nao_recarrega_de_novo() {
+        let now = Instant::now();
+        let at = |secs| now + Duration::from_secs(secs);
+        let mut w = WatchdogSlot::default();
+        assert!(!w.is_silent(at(100)));
+        w.on_poll_sent(now);
+        assert!(!w.is_silent(at(1)));
+        assert!(w.is_silent(at(5)));
+        w.reloaded_with_another(at(58));
+        w.on_poll_sent(at(60));
+        assert!(!w.check_unresponsive(1, "A", &cfg(), at(125)).reload);
+    }
     use crate::parser::parse_hud_snapshot;
     use std::time::Duration;
 

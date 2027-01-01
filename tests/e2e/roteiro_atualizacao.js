@@ -10,18 +10,9 @@
     cfg.nicknames[3] = JSON.stringify({ versao, passos, contas: state.slots.filter((s) => s.running).map((s) => s.id) });
     await invoke("save_config", { config: cfg });
   };
-  const abre = async () => {
-    for (const s of state.slots.filter((s) => s.running)) {
-      await invoke("navigate_slot", { slotId: s.id, url: `http://127.0.0.1:${state.config.nicknames[2]}/?conta=${s.id}` });
-    }
-  };
-  if (versao === "0.0.2") {
-    await abre();
-    return anota("abriu a versão nova");
-  }
+  if (versao === "0.0.2") return anota("abriu a versão nova");
   await startSlot(1);
   await startSlot(3);
-  await abre();
   while (state.update.phase !== "ready" || !state.slots[2].hunting) await espera(200);
   await anota("baixou");
   if (state.config.nicknames[1] === "agora") {

@@ -11,7 +11,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 use tauri::utils::{config::BundleType, platform::bundle_type};
-use tauri::webview::NewWindowFeatures;
+use tauri::webview::{NewWindowFeatures, WebviewBuilder};
 use tauri::{AppHandle, LogicalSize, Webview, WebviewWindow, WebviewWindowBuilder, Window, Wry};
 use tauri_plugin_updater::Update;
 use webkit2gtk::{WebViewExt, WindowPropertiesExt};
@@ -90,6 +90,27 @@ pub fn keep_running_when_hidden(wv: &Webview) {
             webkit2gtk_sys::webkit_feature_list_unref(list);
         }
     });
+}
+
+/// Abre a conta no mesmo processo do motor web que outra já aberta: o código e as imagens do jogo
+/// ficam na memória uma vez só. Chamar fora da thread da janela, porque espera por ela.
+pub fn share_process(builder: WebviewBuilder<Wry>, open: Option<Webview>) -> WebviewBuilder<Wry> {
+    struct Sendable(webkit2gtk::WebView);
+    // SAFETY: só passa de uma thread para outra; quem usa a tela é a thread da janela, em `add_child`.
+    unsafe impl Send for Sendable {}
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    let asked = open.is_some_and(|wv| wv.with_webview(move |pw| drop(tx.send(Sendable(pw.inner())))).is_ok());
+    match rx.recv() {
+        Ok(Sendable(view)) if asked => builder.with_related_view(view),
+        _ => builder,
+    }
+}
+
+/// Depois disto cada conta recarregada ganha um processo próprio; elas voltam a dividir um só quando o
+/// app reabre.
+pub fn end_page_process(wv: &Webview) {
+    let _ = wv.with_webview(|pw| pw.inner().terminate_web_process());
 }
 
 /// Liga a janela nova à página que a pediu: mesmo login, e as duas conseguem conversar.

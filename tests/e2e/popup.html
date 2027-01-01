@@ -10,7 +10,7 @@
           new Promise((r) => setTimeout(r, 1500, "negado")),
         ])
       : "negado";
-    const dados = { tipo: location.pathname.slice(1), cookie: document.cookie, opener: !!window.opener, comando };
+    const dados = { tipo: location.pathname.slice(1), login: localStorage.getItem(`multi:${conta}:login`), opener: !!window.opener, comando };
     await fetch(`/popup?conta=${conta}&dados=${encodeURIComponent(JSON.stringify(dados))}`, { method: "POST" });
     window.opener?.postMessage("login-ok", "*");
     setTimeout(() => window.close(), 300);

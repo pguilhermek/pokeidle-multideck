@@ -6,10 +6,10 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::time::Duration;
 use tauri::utils::{config::BundleType, platform::bundle_type};
-use tauri::webview::NewWindowFeatures;
+use tauri::webview::{NewWindowFeatures, WebviewBuilder};
 use tauri::{AppHandle, Manager, Webview, WebviewWindow, WebviewWindowBuilder, Window, Wry};
 use tauri_plugin_updater::Update;
-use webview2_com::{ExecuteScriptCompletedHandler, WindowCloseRequestedEventHandler};
+use webview2_com::{CallDevToolsProtocolMethodCompletedHandler, ExecuteScriptCompletedHandler, WindowCloseRequestedEventHandler};
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     ICoreWebView2_19, ICoreWebView2_8, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
     COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
@@ -41,7 +41,8 @@ pub fn init(config: &AppConfig) {
          --disable-background-timer-throttling \
          --disable-renderer-backgrounding \
          --disable-backgrounding-occluded-windows \
-         --js-flags=--max-old-space-size=384",
+         --process-per-site \
+         --js-flags=--max-old-space-size=1536",
     );
     if config.reduce_animations {
         args.push_str(" --force-prefers-reduced-motion");
@@ -49,7 +50,8 @@ pub fn init(config: &AppConfig) {
     let _ = BROWSER_ARGS.set(args);
 }
 
-/// Mantém os timers das contas escondidas em velocidade normal e limita a memória do JavaScript.
+/// Mantém os timers das contas escondidas em velocidade normal, põe as contas no mesmo processo
+/// (`--process-per-site`) e limita a memória do JavaScript, que é a soma das quatro.
 /// Vai em cada tela porque a variável WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS nem sempre é aceita.
 pub fn browser_args() -> &'static str {
     BROWSER_ARGS.get().map(String::as_str).unwrap_or_default()
@@ -68,6 +70,21 @@ pub fn set_reduce_animations(_reduce: bool) {}
 
 /// No Windows isso já é resolvido para todas as telas em `init`.
 pub fn keep_running_when_hidden(_wv: &Webview) {}
+
+/// Aqui quem junta as contas é o `--process-per-site`, em `init`.
+pub fn share_process(builder: WebviewBuilder<Wry>, _open: Option<Webview>) -> WebviewBuilder<Wry> {
+    builder
+}
+
+/// O WebView2 não tem um "encerrar"; este comando do DevTools derruba o processo mesmo travado.
+pub fn end_page_process(wv: &Webview) {
+    let _ = wv.with_webview(|pw| unsafe {
+        if let Ok(core) = pw.controller().CoreWebView2() {
+            let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(())));
+            let _ = core.CallDevToolsProtocolMethod(&HSTRING::from("Page.crash"), &HSTRING::from("{}"), &handler);
+        }
+    });
+}
 
 /// Liga a janela nova à página que a pediu: mesmo login, e as duas conseguem conversar.
 pub fn link_to_opener<'a>(

@@ -125,10 +125,22 @@ fn create_private_dir(dir: &Path) -> std::io::Result<()> {
     builder.create(dir)
 }
 
+/// As contas dividem um perfil, e é isso que as deixa usar o mesmo processo do motor web. Quem separa
+/// os logins é o próprio jogo, pelo número da conta no endereço (veja `account_url`).
+const ACCOUNTS_PROFILE: &str = "contas";
+
 pub fn profile_dir(name: &str) -> PathBuf {
+    let name = if name.starts_with("slot-") { ACCOUNTS_PROFILE } else { name };
     let dir = app_data_root().join("profiles").join(name);
     let _ = fs::create_dir_all(&dir);
     dir
+}
+
+/// Até a 0.1.4 cada conta tinha um perfil só dela, e os logins de lá não valem no perfil dividido.
+/// Os perfis antigos ficam no disco: voltar para uma versão anterior encontra os logins como estavam.
+pub fn needs_new_logins() -> bool {
+    let profiles = app_data_root().join("profiles");
+    !profiles.join(ACCOUNTS_PROFILE).exists() && (1..=4).any(|id| profiles.join(format!("slot-{id}")).exists())
 }
 
 fn config_path() -> PathBuf {
