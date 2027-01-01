@@ -9,6 +9,8 @@
 - A próxima troca mostra a faixa de níveis em que ela pode cair, e o que fazer para diminuir a dúvida.
 - Com poucos abates, o painel diz que a medida ainda é curta, em vez de dizer que o previsto confere.
 - A barra de baixo mostra a hora do último aviso, e os avisos comuns saem dela depois de 10 minutos.
+- **Um emoji no chat não atrapalha mais a leitura da conta.** Quando o texto era cortado no meio de um emoji, aquela leitura se perdia, com os avisos de queda dela. Se durasse um minuto, o app achava que a página tinha travado e recarregava todas as contas.
+- O registro diz qual processo da página caiu, e de qual conta é cada leitura que falhou.
 
 ## 0.1.7
 

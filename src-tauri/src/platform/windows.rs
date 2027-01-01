@@ -163,7 +163,20 @@ pub fn on_page_process_end(wv: &Webview, ended: impl Fn(String) + Send + 'static
                 more.ExitCode(&mut code)?;
             }
             // Os números são os da documentação do WebView2: COREWEBVIEW2_PROCESS_FAILED_KIND e _REASON.
-            ended(format!("WebView2: tipo {}, motivo {}, código {code}", kind.0, reason.0));
+            let which = match kind.0 {
+                0 => "o navegador inteiro".into(),
+                1 => "o do jogo".into(),
+                2 => "o do jogo parou de responder".into(),
+                6 => "o de vídeo, que volta sozinho".into(),
+                other => format!("tipo {other}"),
+            };
+            let why = match reason.0 {
+                2 => "encerrado".into(),
+                3 => "quebrou".into(),
+                5 => "faltou memória".into(),
+                other => format!("motivo {other}"),
+            };
+            ended(format!("{which}: {why}, código {code}"));
             Ok(())
         }));
         let mut token = 0;
@@ -339,8 +352,10 @@ fn parent_pids() -> HashMap<u32, u32> {
 pub fn system_name() -> String {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x08000000;
-    let out = std::process::Command::new("cmd").args(["/c", "ver"]).creation_flags(CREATE_NO_WINDOW).output();
-    out.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_else(|_| "Windows".into())
+    // "/u": resposta em UTF-16. Sem isso, os acentos vêm na tabela antiga do DOS.
+    let out = std::process::Command::new("cmd").args(["/u", "/c", "ver"]).creation_flags(CREATE_NO_WINDOW).output();
+    let read = |bytes: &[u8]| String::from_utf16_lossy(&bytes.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect::<Vec<_>>());
+    out.map(|o| read(&o.stdout).trim().to_string()).unwrap_or_else(|_| "Windows".into())
 }
 
 /// Só a memória que é do processo, o mesmo número do Gerenciador de Tarefas. A que os processos do

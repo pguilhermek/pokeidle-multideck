@@ -98,5 +98,6 @@ const PAGE_TEXT_SCRIPT: &str = r##"(() => {
             area_move: !!card.querySelector(".ativo-sub .tm-selo.aoe"),
             starter_z: !!document.querySelector('#golpes-lista [data-golpe^="TM "]')
         }
-    });
+    // Um texto cortado no meio de um emoji do chat deixa metade dele, e a leitura inteira seria recusada.
+    }, (_, value) => typeof value === "string" ? value.replace(/\p{Surrogate}/gu, "") : value);
 })()"##;

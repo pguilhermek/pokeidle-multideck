@@ -80,6 +80,13 @@ Revives</pre>
       + "POKEMON\nNÍVEL\nTIPO\nAncient Pupitar\nNv 150\nROCK\nGROUND\nCAÇAR\n▸\nTyranitar\nNv 900\nROCK\nDARK\nCAÇAR\n▸";
     document.body.append(depois);
   }
+  // Um chat cheio de emojis, que anda uma letra por vez: o corte do texto cai às vezes no meio de um deles.
+  if (conta === "4") {
+    const chat = document.createElement("pre");
+    document.body.append(chat);
+    let par = false;
+    setInterval(() => { chat.textContent = ((par = !par) ? "a" : "") + "😀".repeat(4000); }, 700);
+  }
   // Pop-ups: o app lê o título da página a cada ciclo, e o motor web trata essa leitura como um
   // gesto da pessoa. É o que permite abrir janelas aqui sem ninguém para clicar.
   // As contas dividem o perfil, e o jogo guarda cada login com o número da conta na frente.
