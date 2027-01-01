@@ -98,16 +98,6 @@ def compila():
     os.utime(TAURI / "tauri.conf.json")
 
 
-def clica_no_meio_da_tela():
-    """Um clique de verdade do mouse, na conta que ocupa a janela. Só na máquina de teste do GitHub."""
-    if WINDOWS and os.environ.get("CI"):
-        import ctypes
-        u = ctypes.windll.user32
-        u.SetCursorPos(u.GetSystemMetrics(0) // 2, u.GetSystemMetrics(1) // 2)
-        u.mouse_event(2, 0, 0, 0, 0)
-        u.mouse_event(4, 0, 0, 0, 0)
-
-
 def diagnostica(pid):
     """Guarda o que ajuda a entender um app parado, já que no GitHub não dá para olhar a tela."""
     shutil.rmtree(DIAGNOSTICO, ignore_errors=True)
@@ -185,7 +175,7 @@ def roda():
     env = {**os.environ, ("APPDATA" if WINDOWS else "XDG_DATA_HOME"): str(dados)}
     app = subprocess.Popen([str(APP)], env=env)
     diario, reaberto, segunda, comeco = {}, False, None, time.time()
-    passo, avanco, clicou = None, comeco, False
+    passo, avanco = None, comeco
     try:
         while time.time() - comeco < LIMITE_S and app.poll() is None and not diario.get("fim"):
             time.sleep(0.3)
@@ -202,9 +192,6 @@ def roda():
                 break
             if "quatro_na_tela" in diario.get("fases", {}):
                 conflito.set()
-            if diario.get("passo") == "clique" and not clicou:
-                clicou = True
-                clica_no_meio_da_tela()
             if diario.get("passo") == "popups":
                 abrir_popups.set()
             if "na_bandeja" in diario.get("fases", {}) and not reaberto:
@@ -307,11 +294,11 @@ def confere(d):
         ok(f"conta {conta}: aba nova abre com o login da conta", aba.get("cookie") == f"login=conta{conta}" and aba.get("opener") is False, aba)
         ok(f"conta {conta}: pop-up conversa com a página que o abriu", z.get("recado", {}).get("texto") == "login-ok" and login.get("opener") is True, z.get("recado"))
         ok(f"conta {conta}: chat solto abre no tamanho pedido", chat.get("texto") == "chat" and abs(chat.get("largura", 0) - 440) < 20, chat or z.get("chat-bloqueado"))
+        ok(f"conta {conta}: o jogo usa a janela comum para o chat", chat.get("pip") is False, chat)
         if conta != "2":
             ok(f"conta {conta}: fechar o chat no X avisa a página", "chat-fechou" in z)
         ok(f"conta {conta}: janelas não alcançam os comandos do app", all(p.get("comando") == "negado" for p in (aba, login)), (aba.get("comando"), login.get("comando")))
         ok(f"conta {conta}: pedidos ao mesmo tempo não travam o app", "rajada" in z)
-    print("        chat solto do jogo no Chrome:", [p for p in popups if p["tipo"] == "pip"])
     j = d.get("janelas") or {}
     ok("páginas que se fecham levam a janela junto", len(j.get("abertas", [])) == 3, j)
     ok("título da janela mostra a conta", sorted(j.get("titulos", [])) == [f"chat-solto · Conta {n}" for n in (1, 2, 3)], j)

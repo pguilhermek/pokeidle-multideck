@@ -35,8 +35,10 @@ static BROWSER_ARGS: OnceLock<String> = OnceLock::new();
 /// WebView2 recusa abrir a mesma conta com opções diferentes.
 pub fn init(config: &AppConfig) {
     let mut args = String::from(
-        // As duas primeiras são as que o Tauri usa por padrão e que se perdem ao informar outras.
-        "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
+        // Os três primeiros `ms*` e o autoplay são o que o Tauri usa por padrão e que se perde ao
+        // informar outras opções. Sem o DocumentPictureInPicture, o chat solto do jogo abre como
+        // janela comum do app, igual ao Linux, em vez de depender de um recurso do Chrome.
+        "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,DocumentPictureInPictureAPI \
          --autoplay-policy=no-user-gesture-required \
          --disable-background-timer-throttling \
          --disable-renderer-backgrounding \
