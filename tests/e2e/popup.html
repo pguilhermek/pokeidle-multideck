@@ -12,7 +12,7 @@
       : "negado";
     const dados = { tipo: location.pathname.slice(1), login: localStorage.getItem(`multi:${conta}:login`), opener: !!window.opener, comando };
     await fetch(`/popup?conta=${conta}&dados=${encodeURIComponent(JSON.stringify(dados))}`, { method: "POST" });
-    window.opener?.postMessage("login-ok", "*");
+    if (dados.tipo === "login") window.opener?.postMessage("login-ok", "*");
     setTimeout(() => window.close(), 300);
   })();
 </script>

@@ -2,7 +2,7 @@
 //! Cada pedido vira uma janela do app com o login da conta que o fez, como no navegador.
 //! Quem abre é sempre a página, depois de um clique da pessoa; o app não abre nada sozinho.
 use crate::config::profile_dir;
-use crate::platform;
+use crate::{platform, SharedState};
 use pokeidle_core::popup::{can_open, is_app_address, window_title};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -48,6 +48,13 @@ pub fn handler(
         if !can_open(url.scheme(), url.domain()) || already_open >= MAX_PER_OWNER {
             return NewWindowResponse::Deny;
         }
+        // Criar uma janela enquanto outra ainda está sendo criada congela o app no Windows. Aqui não
+        // dá para esperar a vez, então o pedido que chega nesse instante é recusado, como faz o
+        // bloqueador de pop-ups de um navegador.
+        let state = app.state::<Arc<SharedState>>();
+        let Ok(_ops) = state.webview_ops.try_lock() else {
+            return NewWindowResponse::Deny;
+        };
         match open_requested_window(&app, &owner, already_open, features) {
             Ok(window) => NewWindowResponse::Create { window },
             Err(e) => {

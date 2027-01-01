@@ -47,13 +47,14 @@ class Pagina(http.server.BaseHTTPRequestHandler):
             q = {k: v[0] for k, v in parse_qs(url.query).items()}
             sinais.append((time.time() * 1000, q["conta"], int(q["quadros"]), int(q["batidas"]), q["estado"], q["reduz"], int(q["limite"])))
             corpo = b"conflito" if conflito.is_set() and q["conta"] == "2" else b"ok"
-            if abrir_popups.is_set() and q["conta"] in "123" and q["conta"] not in mandadas:
+            if abrir_popups.is_set() and q["conta"] not in mandadas and q["conta"] == str(len(mandadas) + 1) and len(mandadas) < 3 \
+                    and all(any(p["conta"] == c and p["tipo"] in ("chat", "chat-bloqueado") for p in popups) for c in mandadas):
                 mandadas.add(q["conta"])
                 corpo = b"popups"
             if travar.is_set() and q["conta"] == "3" and not travadas:
                 travadas.append(time.time() * 1000)
                 corpo = b"trave"
-        elif url.path in ("/aba", "/login"):
+        elif url.path in ("/aba", "/login", "/rajada"):
             corpo = (AQUI / "popup.html").read_bytes()
         self.responde(corpo)
 
@@ -99,6 +100,16 @@ def compila():
     os.utime(TAURI / "tauri.conf.json")
 
 
+def clica_no_meio_da_tela():
+    """Um clique de verdade do mouse, na conta que ocupa a janela. Só na máquina de teste do GitHub."""
+    if WINDOWS and os.environ.get("CI"):
+        import ctypes
+        u = ctypes.windll.user32
+        u.SetCursorPos(u.GetSystemMetrics(0) // 2, u.GetSystemMetrics(1) // 2)
+        u.mouse_event(2, 0, 0, 0, 0)
+        u.mouse_event(4, 0, 0, 0, 0)
+
+
 def diagnostica(pid):
     """Guarda o que ajuda a entender um app parado, já que no GitHub não dá para olhar a tela."""
     shutil.rmtree(DIAGNOSTICO, ignore_errors=True)
@@ -121,6 +132,10 @@ def diagnostica(pid):
     if cdb.exists():
         with open(DIAGNOSTICO / "pilhas.txt", "wb") as f:
             subprocess.run([str(cdb), "-pv", "-p", str(pid), "-c", "~*kc 60; qd"], stdout=f, stderr=f, stdin=subprocess.DEVNULL, timeout=90)
+        # A pilha da thread da janela mostra onde o app parou.
+        texto = (DIAGNOSTICO / "pilhas.txt").read_text("utf-8", "replace")
+        print("\n".join(texto[max(texto.find("   0  Id:"), 0):].splitlines()[:70]), flush=True)
+        print("recados das janelas:", popups, flush=True)
 
 
 def processos_de_pagina(pid):
@@ -194,7 +209,7 @@ def roda():
            "MULTIDECK_GAME_URL": f"http://127.0.0.1:{servidor.server_port}/"}
     app = subprocess.Popen([str(APP)], env=env)
     diario, diario_extra, reaberto, segunda, comeco = {}, {}, False, None, time.time()
-    passo, avanco = None, comeco
+    passo, avanco, clicou = None, comeco, False
     try:
         while time.time() - comeco < LIMITE_S and app.poll() is None and not diario.get("fim"):
             time.sleep(0.3)
@@ -210,6 +225,9 @@ def roda():
                 conflito.set()
                 if "paginas" not in diario_extra:
                     diario_extra["paginas"] = processos_de_pagina(app.pid)
+            if diario.get("passo") == "clique" and not clicou:
+                clicou = True
+                clica_no_meio_da_tela()
             if diario.get("passo") == "popups":
                 abrir_popups.set()
             if str(diario.get("passo")).startswith("conta travada"):
@@ -318,7 +336,8 @@ def confere(d):
         if conta != "2":
             ok(f"conta {conta}: fechar o chat no X avisa a página", "chat-fechou" in z)
         ok(f"conta {conta}: janelas não alcançam os comandos do app", all(p.get("comando") == "negado" for p in (aba, login)), (aba.get("comando"), login.get("comando")))
-        print(f"        conta {conta}: picture-in-picture de documento: {z.get('pip', {}).get('existe')}")
+        ok(f"conta {conta}: pedidos ao mesmo tempo não travam o app", "rajada" in z)
+    print("        chat solto do jogo no Chrome:", [p for p in popups if p["tipo"] == "pip"])
     j = d.get("janelas") or {}
     ok("páginas que se fecham levam a janela junto", len(j.get("abertas", [])) == 3, j)
     ok("título da janela mostra a conta", sorted(j.get("titulos", [])) == [f"chat-solto · Conta {n}" for n in (1, 2, 3)], j)

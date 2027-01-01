@@ -90,11 +90,17 @@
       for (let i = 0; i < 40 && (await soltas()).length !== quantas; i++) await espera(250);
       return (await soltas()).map((w) => w.label);
     };
+    diario.passo = "clique";
+    await grava();
+    await espera(4000);
     diario.passo = "popups";
     await grava();
-    await espera(2500);
-    await invoke("poll_now");
-    await espera(6000);
+    // Cada leitura abre no máximo uma janela por conta; a pausa dá tempo de a anterior abrir.
+    for (let i = 0; i < 16; i++) {
+      await espera(1500);
+      await invoke("poll_now");
+    }
+    await espera(2000);
     diario.janelas = { abertas: await ate(3) };
     diario.janelas.titulos = await Promise.all((await soltas()).map((w) => w.title()));
     for (const w of await soltas()) if (!w.label.startsWith("popup-slot-2-")) await w.close();
