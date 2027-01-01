@@ -74,6 +74,20 @@ pub fn set_reduce_animations(_reduce: bool) {}
 /// No Windows isso já é resolvido para todas as telas em `init`.
 pub fn keep_running_when_hidden(_wv: &Webview) {}
 
+/// Um processo de página novo nasce sem saber que a conta está escondida e continua desenhando,
+/// um quadro por segundo. Repetir o "esconder" não basta, porque o WebView2 ignora o que não muda.
+pub fn stay_hidden(wv: &Webview) {
+    let _ = wv.with_webview(|pw| unsafe {
+        let controller = pw.controller();
+        let mut visible = BOOL::default();
+        if controller.IsVisible(&mut visible).is_ok() && !visible.as_bool() {
+            eprintln!("TEMP escondida de novo");
+            let _ = controller.SetIsVisible(true);
+            let _ = controller.SetIsVisible(false);
+        }
+    });
+}
+
 /// Aqui quem junta as contas é o `--process-per-site`, em `init`.
 pub fn share_process(builder: WebviewBuilder<Wry>, _open: Option<Webview>) -> WebviewBuilder<Wry> {
     builder

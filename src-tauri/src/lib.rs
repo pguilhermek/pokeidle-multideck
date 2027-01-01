@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::webview::{Webview, WebviewBuilder};
+use tauri::webview::{PageLoadEvent, Webview, WebviewBuilder};
 use tauri::{
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, State, Url, WebviewUrl,
     WindowBuilder, WindowEvent,
@@ -531,6 +531,11 @@ async fn start_slot(
         .data_directory(profile_dir(&label))
         .additional_browser_args(platform::browser_args())
         .on_new_window(popups::handler(app.clone(), label.clone()))
+        .on_page_load(|wv, page| {
+            if page.event() == PageLoadEvent::Finished {
+                platform::stay_hidden(&wv);
+            }
+        })
         .zoom_hotkeys_enabled(true);
     let wv = win
         .add_child(

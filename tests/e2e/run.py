@@ -287,6 +287,10 @@ def confere(d):
         "so_conta_1": [1], "so_conta_3": [3], "quatro_na_tela": [1, 2, 3, 4], "configuracoes_abertas": [],
         "na_bandeja": [], "voltou_da_bandeja": [1], "minimizada": [], "restaurada": [1], "conta_2_desligada": [1], "depois_de_travar": [1],
     }
+    if "depois_de_travar" in d.get("fases", {}):  # TEMPORARIO
+        t0 = d["fases"]["depois_de_travar"][0] - 13000
+        for c in "134":
+            print("TEMP", c, [(round((s[0] - t0) / 1000, 1), s[2], s[4][0]) for s in sinais if s[1] == c and s[0] > t0])
     for fase, visiveis in na_tela.items():
         if fase not in d.get("fases", {}):
             ok(fase, False, "não aconteceu")

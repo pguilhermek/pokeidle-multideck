@@ -118,6 +118,9 @@ pub fn share_process(builder: WebviewBuilder<Wry>, open: Option<Webview>) -> Web
     }
 }
 
+/// O WebKitGTK já avisa o processo novo que a tela está escondida.
+pub fn stay_hidden(_wv: &Webview) {}
+
 /// Depois disto cada conta recarregada ganha um processo próprio; elas voltam a dividir um só quando o
 /// app reabre.
 pub fn end_page_process(wv: &Webview) {
