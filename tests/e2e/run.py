@@ -404,6 +404,9 @@ def confere(d):
        and any(int(x["segundos"]) > 40 for x in parou), [x for x in app if x["conta"] == "3"])
     ok("o registro mostra a conta aberta em outro lugar e a desligada", bool(tem("conta", "aberta em outro lugar", "2") and tem("conta", "desligada", "2")))
     ok("o registro guarda o erro da interface e o do Discord sem os segredos", bool(tem("falha", "interface: script", detalhe="erro de teste em [link]") and tem("falha", "Discord")), tem("falha", ""))
+    ok("um emoji cortado no meio não estraga a leitura", bool(app) and not [x for x in app if x["o_que"] == "entender a página"], tem("falha", "", "4"))
+    if WINDOWS:
+        ok("o nome do Windows sai com os acentos certos", bool(tem("app", "computador", detalhe="Windows")) and "\ufffd" not in bruto, tem("app", "computador"))
     uso = tem("consumo", "")
     ok("o registro mede memória e processador", bool(uso) and all(float(x["ram_app_mb"]) > 50 and 0 < float(x["cpu_app_pct"].replace(",", ".")) <= 100
        and 0 < int(x["ram_maior_processo_mb"]) < int(x["ram_app_mb"]) and x["leitura_mais_lenta_ms"] for x in uso), uso)

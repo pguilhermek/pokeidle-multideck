@@ -100,6 +100,11 @@ impl WatchdogSlot {
         self.waiting_since.get_or_insert(now);
     }
 
+    /// A página respondeu, mesmo que o app não tenha entendido: ela não está travada.
+    pub fn on_answer(&mut self) {
+        self.waiting_since = None;
+    }
+
     /// Uma página congelada ou que caiu nunca responde à leitura, então o silêncio
     /// precisa ser verificado aqui, fora do caminho normal da telemetria.
     pub fn check_unresponsive(
@@ -144,7 +149,7 @@ impl WatchdogSlot {
     ) -> Decision {
         let mut d = Decision::default();
         let slot = t.slot_id;
-        self.waiting_since = None;
+        self.on_answer();
 
         // 1. Conflito de sessão: só alerta, NUNCA clica em "Jogar aqui".
         if t.is_conflict {
@@ -244,6 +249,18 @@ impl WatchdogSlot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resposta_que_o_app_nao_entende_nao_recarrega_a_conta() {
+        let now = Instant::now();
+        let at = |secs| now + Duration::from_secs(secs);
+        let mut w = WatchdogSlot::default();
+        for s in (0..200).step_by(10) {
+            assert!(!w.is_silent(at(s)) && !w.check_unresponsive(1, "A", &cfg(), at(s)).reload);
+            w.on_poll_sent(at(s));
+            w.on_answer();
+        }
+    }
 
     #[test]
     fn conta_recarregada_junto_nao_recarrega_de_novo() {

@@ -137,7 +137,11 @@ fn read_slot_snapshot(app: AppHandle, state: Arc<SharedState>, slot_id: u8) {
             process_telemetry(&app, &state, telemetry, read_hunt_list(&snap.page.map), &snap.log);
         }
         // A mensagem completa poderia trazer um pedaço da página.
-        Err(e) => diary::failure("entender a página", format!("{:?}, coluna {}", e.classify(), e.column())),
+        Err(e) => {
+            state.watchdog.lock().unwrap()[(slot_id - 1) as usize].on_answer();
+            let why = format!("{:?}, coluna {}", e.classify(), e.column());
+            diary::log(Event::new(Kind::Failure, "entender a página").account(slot_id).detail(why));
+        }
     });
 }
 
@@ -721,7 +725,7 @@ async fn start_slot(
 
     platform::keep_running_when_hidden(&wv);
     platform::on_page_process_end(&wv, move |reason| {
-        diary::log(Event::new(Kind::Account, "o processo da página acabou").account(slot_id).detail(reason));
+        diary::log(Event::new(Kind::Account, "um processo da página acabou").account(slot_id).detail(reason));
     });
     diary::log(Event::new(Kind::Account, "ligada").account(slot_id));
     state.watches.lock().unwrap()[(slot_id - 1) as usize] = Some(AccountWatch::new(Instant::now()));
