@@ -125,6 +125,9 @@ pub struct Notice {
     pub text: String,
 }
 
+/// Hunt, nível, quantos selvagens ela tem, e a tipagem do dia com ou sem Shield do Novato, quando ela pesa.
+type CurveKey = (String, u32, usize, Option<(Type, bool)>);
+
 /// Uma hunt em um dia, com os ritmos já simulados.
 struct Curve {
     ground: Ground,
@@ -253,7 +256,7 @@ pub struct Planner {
     /// Erro típico da medida de onde saiu a força, quando ela não saiu do cartão.
     measure_noise: Option<f64>,
     curves: Vec<Curve>,
-    index: HashMap<(String, u32, usize, Option<(Type, bool)>), usize>,
+    index: HashMap<CurveKey, usize>,
     /// Avisos já dados: qual, para qual hunt e em que dia do jogo.
     warned: HashSet<(&'static str, String, i64)>,
 }
@@ -406,7 +409,10 @@ impl Planner {
                 spots.push((hunt.to_string(), level));
             }
         };
-        let records: Vec<Record> = history.totals(|r| scene.is_mine(r)).into_iter().filter(Record::started).collect();
+        // Sem o nível do Pokemon na época, uma medida não diz nada sobre a força de hoje.
+        let can_simulate = self.fighter.is_some();
+        let usable = |r: &Record| scene.is_mine(r) && (!can_simulate || scene.level_in(r).is_some());
+        let records: Vec<Record> = history.totals(usable).into_iter().filter(Record::started).collect();
         // Se o jogo mudou o nível de uma hunt, a medida antiga não vale mais.
         for r in records.iter().filter(|r| history.areas.get(area_name(&r.hunt)).is_none_or(|a| a.level == r.level)) {
             add(&mut spots, &r.hunt, r.level);
@@ -420,9 +426,11 @@ impl Planner {
         let mut ratios: Vec<(usize, f64, f64, Check)> = Vec::new();
         for (hunt, level) in spots {
             let curves = self.curve(scene, &hunt, level, scene.day_type).zip(self.curve(scene, &hunt, level, None));
-            let mine: Vec<&Record> = history.records.iter().filter(|r| scene.is_mine(r) && r.hunt == hunt && r.level == level).collect();
+            let mine: Vec<&Record> = history.records.iter().filter(|r| usable(r) && r.hunt == hunt && r.level == level).collect();
             // A medida de hoje vale sozinha: nas antigas o Pokemon podia ter outro cartão ou outros golpes.
-            let today = mine.iter().find(|r| r.day == scene.day && r.ready()).map(|r| (*r).clone());
+            let today = mine.iter().find(|r| r.day == scene.day).map(|r| (*r).clone());
+            let exits_today = today.as_ref().map_or(0, |r| r.exits);
+            let today = today.filter(Record::ready);
             let whole = today.clone().or_else(|| records.iter().find(|r| r.hunt == hunt && r.level == level).cloned());
             let used = mine.iter().filter(|r| today.is_none() || r.day == scene.day);
             let (mut hours, mut calculated, mut kills, mut levels) = (0.0, 0.0, 0.0, 0.0);
@@ -454,7 +462,7 @@ impl Planner {
                 only_measured: whole.as_ref().map_or((0.0, 0.0, 0.0), |r| (r.per_hour(r.base_xp), r.coins_per_hour().unwrap_or(0.0), r.per_hour(r.kills as f64))),
                 error: whole.as_ref().map_or(0.0, |r| r.margin() / CONFIDENCE),
                 measured: whole.as_ref().is_some_and(Record::ready),
-                exits_today: today.map_or(0, |r| r.exits),
+                exits_today,
                 factor: 1.0,
                 curves,
                 hunt,
@@ -1061,6 +1069,21 @@ mod tests {
         let gengar = c.olha();
         assert_ne!(gengar.ranking[0].hunt, fogo.ranking[0].hunt);
         assert_eq!(gengar.pokemon, "Gengar");
+    }
+
+    #[test]
+    fn medida_antiga_sem_o_nivel_nao_conta() {
+        // As versões até a 0.1.5 não guardavam o nível do Pokemon.
+        let mut c = Conta::nova("Charizard", 455, 458, &HUNTS).em("Spinarak", 230);
+        let antes = c.olha();
+        c.mede_no_dia(hoje() - 1, "Spinarak", 230, 40, 500.0, 0.0);
+        c.history.records[0].level_kills = 0;
+        assert_eq!(c.olha(), antes);
+        // Os primeiros abates de hoje não herdam a certeza dela.
+        c.mede("Spinarak", 230, 1, 800.0, 0.0);
+        c.history.records[1].hordes = 1;
+        let check = c.olha().check.unwrap();
+        assert!(!check.ready && check.kills == HORDE && check.measured_margin > 10.0, "{check:?}");
     }
 
     #[test]
