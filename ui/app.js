@@ -4,7 +4,8 @@ const { listen } = window.__TAURI__.event;
 const state = {
   layout: "1x1",
   focusedSlot: 1,
-  drawer: "none", // "none" | "dashboard" | "lives" | "wiki"
+  drawer: "none", // "none" | "hxh" | "dashboard" | "lives" | "wiki"
+  hxhInfo: false, // explicação da conta aberta
   settingsOpen: false,
   renameModalOpen: false,
   updateModalOpen: false,
@@ -39,9 +40,9 @@ const state = {
     potions: null,
     revives: null,
     alertFlag: null,
-    measuring: false, // o jogo mostra os totais que o app precisa para medir a hunt
     hunts: [],
-    outlook: null, // recomendação e hunts calculadas
+    outlook: null, // recomendação, próximas trocas e hunts calculadas
+    outlookAt: 0,
     knownHunts: 0,
   })),
   events: [],
@@ -322,8 +323,6 @@ function renderDashboard() {
   $("barTotalCoins").textContent = `Lucro/h: ${fmtCompact(totalCoins)}`;
   $("barActiveSlots").textContent = `Contas: ${active}/4`;
 
-  renderHunts();
-
   const evList = $("eventsList");
   if (!state.events.length) {
     evList.innerHTML = `<div class="empty-note">Nenhum alerta registrado ainda.</div>`;
@@ -345,86 +344,201 @@ function renderDashboard() {
 }
 
 const HUNT_SOURCE = {
-  measuring: () => ["medindo", "Menos de 3 hordas medidas: a sorte ainda pesa muito"],
-  measured: (h) => [`medido ±${Math.round(h.margin)}%`, "Margem de erro da medida. Diminui a cada horda"],
-  calculated: (h) => [`calculado ±${Math.round(h.margin)}%`, "Calculado com as fórmulas do jogo e a força deste Pokemon. A medida de 3 hordas confirma"],
+  measuring: () => ["medindo", "Poucos abates medidos: a sorte ainda pesa muito"],
+  measured: (h) => [`medido ±${Math.round(h.margin)}%`, "Corrigido pelo que esta conta já mediu lá. A margem diminui com o tempo"],
+  calculated: (h) => [`calculado ±${Math.round(h.margin)}%`, "Calculado com as fórmulas do jogo e a força deste Pokemon"],
 };
 
 function fmtDuration(secs) {
-  const min = Math.floor(secs / 60);
-  return min < 60 ? `${min}min` : `${Math.floor(min / 60)}h ${String(min % 60).padStart(2, "0")}min`;
+  const min = Math.max(1, Math.round(secs / 60));
+  return min < 60 ? `${min}min` : `${Math.floor(min / 60)}h${String(min % 60).padStart(2, "0")}`;
 }
 
 function fmtSigned(n) {
   return n < 0 ? `-${fmtCompact(-n)}` : fmtCompact(n);
 }
 
+const fmtXp = (n) => `${fmtCompact(n).replace("/h", "")} XP/h`;
+const fmtNumber = (n, digits = 0) => n.toLocaleString("pt-BR", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+
+// "às 03:40", ou "amanhã às 03:40".
+function fmtWhen(time) {
+  const when = new Date(time);
+  const clock = when.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+  const days = Math.round((new Date(time).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 86400000);
+  if (days <= 0) return `às ${clock}`;
+  return days === 1 ? `amanhã às ${clock}` : `em ${days} dias, às ${clock}`;
+}
+
 async function loadHunts(s) {
-  if (!s.trainer) return;
   const report = await invoke("get_hunts", { slotId: s.id, trainer: s.trainer });
   s.hunts = report.hunts;
   s.outlook = report.outlook;
+  s.outlookAt = Date.now();
   s.knownHunts = report.known;
-  if (s.id === state.focusedSlot) renderHunts();
+  if (s.id === state.focusedSlot) renderHxh();
 }
 
 // Os nomes vêm da página do jogo: entram só como texto, nunca como HTML.
-function renderHunts() {
-  const s = state.slots[state.focusedSlot - 1];
-  $("huntsAccount").textContent = slotDisplayName(s);
-  const el = (cls, text) => Object.assign(document.createElement("span"), { className: cls, textContent: text });
-  const row = (h, left, right) => {
-    const item = document.createElement("div");
-    item.className = "hunt-item";
-    const [label, title] = HUNT_SOURCE[h.source](h);
-    item.append(
-      el("hunt-name", `${h.hunt} Nv ${h.level}`),
-      el("hunt-xp", `${fmtCompact(h.xp_per_hour).replace("/h", "")} XP/h`),
-      el("hunt-detail", left),
-      el("hunt-detail", `${fmtSigned(h.coins_per_hour).replace("/h", "")} Coins/h`),
-      el("hunt-detail", right),
-      Object.assign(el(`hunt-source ${h.source}`, label), { title })
-    );
-    return item;
-  };
-  const kills = (h) => `${Math.round(h.kills_per_hour).toLocaleString("pt-BR")} abates/h`;
-  const rows = [];
+function el(tag, cls, ...content) {
+  const node = document.createElement(tag);
+  node.className = cls;
+  node.append(...content);
+  return node;
+}
 
-  const outlook = s.running && s.measuring ? s.outlook : null;
-  if (s.running && !s.measuring) {
-    rows.push(el("empty-note", "Para medir, ligue o Modo Economia no jogo ou deixe o painel Sessão aberto."));
+function huntRow(h, left, right, here) {
+  const [label, title] = HUNT_SOURCE[h.source](h);
+  const source = el("span", `hunt-source ${h.source}`, label);
+  source.title = title;
+  const coins = h.coins_per_hour == null ? "Coins não medidas" : `${fmtSigned(h.coins_per_hour).replace("/h", "")} Coins/h`;
+  return el(
+    "div",
+    `hunt-item${here ? " here" : ""}`,
+    el("span", "hunt-name", `${h.hunt} Nv ${h.level}${here ? " · você está aqui" : ""}`),
+    el("span", "hunt-xp", fmtXp(h.xp_per_hour)),
+    el("span", "hunt-detail", left),
+    el("span", "hunt-detail", coins),
+    el("span", "hunt-detail", right),
+    source
+  );
+}
+
+const isHere = (o, h) => !!o.hunt && o.hunt[0] === h.hunt && o.hunt[1] === h.level;
+
+// A próxima troca: onde, em que nível, quando e quanto vai render.
+function nextSwitch(s, o) {
+  const leg = o.route[0];
+  if (!leg) return null;
+  const moving = o.advice.target || o.advice.action === "go";
+  const box = el(
+    "div",
+    "hxh-next",
+    el("span", "hunt-detail", moving ? "Depois dela, troque para" : "Próxima troca"),
+    el("span", "hxh-target", `${leg.hunt} Nv ${leg.level}`),
+    el("span", "hxh-level", `quando ${o.pokemon} chegar ao Nv ${leg.at_level}`),
+    el("span", "hunt-detail", `Daqui a cerca de ${fmtDuration(leg.secs)}, ${fmtWhen(s.outlookAt + leg.secs * 1000)}. Lá vai render ${fmtXp(leg.xp_per_hour)}.`)
+  );
+  const notes = [];
+  if (leg.unlocks_at) notes.push(`Ela libera quando o treinador chegar ao Nv ${leg.unlocks_at}.`);
+  if (leg.between && leg.between[0] !== leg.between[1]) {
+    notes.push(`Com a margem do cálculo, a troca pode ficar entre o Nv ${leg.between[0]} e o ${leg.between[1]}.`);
   }
-  if (outlook) {
-    const box = document.createElement("div");
-    box.className = `hunt-advice ${outlook.advice.action}`;
-    box.append(el("hunt-name", outlook.advice.title), el("hunt-detail", outlook.advice.reason));
-    rows.push(box);
+  if (notes.length) box.append(el("span", "hunt-detail", notes.join(" ")));
+  return box;
+}
+
+// Previsto ao lado do real, para a pessoa conferir se o cálculo acerta.
+function proof(s, o) {
+  const here = o.ranking.find((h) => isHere(o, h));
+  if (!here) return null;
+  const c = o.check;
+  const line = (label, value, note = "") => el("div", "hxh-line", el("span", "", label), el("b", "", value), el("span", "hunt-detail", note));
+  const diff = (n) => `${n >= c.measured_xp ? "+" : "-"}${fmtNumber(Math.abs(n / c.measured_xp - 1) * 100, 1)}%`;
+  const box = el("div", "hxh-proof");
+  box.append(line("Previsto pelo cálculo", fmtXp(c ? c.predicted_xp : here.xp_per_hour), c ? diff(c.predicted_xp) : ""));
+  box.append(line("Real, medido aqui", c ? fmtXp(c.measured_xp) : "esperando", c ? `${fmtNumber(c.kills)} abates` : ""));
+  if (s.xpPerHour > 0) box.append(line("Na tela do jogo", fmtXp(s.xpPerHour), "sessão inteira"));
+  let verdict = "Os 3 primeiros abates já começam a confirmar o previsto.";
+  if (c) {
+    const off = c.predicted_xp / c.measured_xp - 1;
+    if (Math.abs(off) * 100 <= c.measured_margin + (c.ready ? 2 : 0)) {
+      verdict = c.ready ? "O previsto confere com o real." : "Até aqui confere com o previsto. A cada abate a medida fica mais firme.";
+    } else {
+      verdict = `Está rendendo ${off > 0 ? "menos" : "mais"} que o previsto. O HxH já usa o valor real nas contas.`;
+    }
   }
-  if (outlook?.calculated.length) {
-    const pokemon = outlook.calculated[0].pokemon;
-    rows.push(el("hunt-group", `Calculadas para agora${pokemon ? ` com ${pokemon}` : ""}`));
-    rows.push(...outlook.calculated.map((h) => row(h, kills(h), "")));
+  box.append(el("span", "hunt-detail", verdict));
+  return box;
+}
+
+// O "i": o que é o HxH e a conta que ele fez, com os números de agora.
+function renderHxhInfo(o) {
+  const lines = [
+    el("p", "", "O HxH compara todas as hunts que o app conhece para o Pokemon que está em campo. Ele diz qual rende mais XP agora e em que nível outra passa a render mais. Quem troca de hunt é você, no jogo."),
+  ];
+  const ranking = o?.ranking ?? [];
+  const here = ranking.find((h) => isHere(o, h));
+  const shown = [here, ranking[0]].filter((h, i, all) => h && all.indexOf(h) === i);
+  lines.push(el("p", "", el("b", "", "XP/h = abates por hora × XP de cada abate × seu bônus de XP")));
+  for (const h of shown) {
+    const factor = 1 + o.xp_bonus / 100;
+    lines.push(el("p", "hxh-math", el("b", "", `${h.hunt} Nv ${h.level}`), el("br", ""),
+      `${fmtNumber(h.kills_per_hour)} × ${fmtNumber(h.xp_per_kill)} × ${fmtNumber(factor, 2)} = ${fmtXp(h.xp_per_hour)}`));
+  }
+  if (shown.length) {
+    const h = shown[0];
+    const secs = 3600 / h.kills_per_hour;
+    const fight = Math.max(0, secs - o.walk_secs);
+    lines.push(el("p", "", `Cada abate em ${h.hunt} leva ${fmtNumber(secs, 1)} s: cerca de ${fmtNumber(Math.min(secs, o.walk_secs), 1)} s andando até o próximo selvagem aparecer e ${fmtNumber(fight, 1)} s de luta.`));
+  }
+  lines.push(el("p", "", "A luta é simulada golpe a golpe com as fórmulas da Poképédia: nível, IV, qualidade e potência do seu Pokemon, os golpes dele com o tempo de recarga, a vantagem de tipo, a tipagem do dia e a vida e a defesa dos selvagens. O XP de cada abate depende só do nível da hunt."));
+  const own = o?.checked_hunts
+    ? `${o.checked_hunts === 1 ? "Na hunt que esta conta já mediu" : `Nas ${o.checked_hunts} hunts que esta conta já mediu`}, o previsto errou ${fmtNumber(o.average_error, 1)}% em média.`
+    : "Em 7 hunts de contas de verdade, o previsto errou 4% em média e 11% no pior caso.";
+  lines.push(el("p", "", `${own} O que a conta mede corrige as próximas previsões.`));
+  $("hxhInfo").replaceChildren(...lines);
+}
+
+function renderHxh() {
+  const s = state.slots[state.focusedSlot - 1];
+  const o = s.running ? s.outlook : null;
+  $("btnHxh").classList.toggle("due", !!o?.advice.target);
+  $("hxhAccount").textContent = `Conta ${s.id}${slotDisplayName(s) === `Conta ${s.id}` ? "" : ` · ${slotDisplayName(s)}`}`;
+  $("hxhPokemon").textContent = o ? `${o.pokemon} Nv ${o.pokemon_level}` : "";
+  $("hxhInfo").classList.toggle("hidden", !state.hxhInfo);
+  $("btnHxhInfo").classList.toggle("on", state.hxhInfo);
+  $("btnHxhInfo").setAttribute("aria-expanded", state.hxhInfo);
+  renderHxhInfo(o);
+
+  const rows = [];
+  const title = (text) => rows.push(el("div", "section-title", text));
+  const kills = (h) => `${fmtNumber(h.kills_per_hour)} abates/h`;
+  if (!s.running) {
+    rows.push(el("div", "empty-note", "Ligue a conta para ver a melhor hunt dela."));
+  } else if (!o) {
+    rows.push(el("div", "empty-note", "Lendo o Pokemon em campo. Entre na conta e espere alguns segundos."));
+  } else {
+    rows.push(el("div", `hunt-advice ${o.advice.action}`, el("span", "hunt-name", o.advice.title), el("span", "hunt-detail", o.advice.reason)));
+    const notes = [];
+    if (o.missing_day_type) notes.push("Falta ler a tipagem do dia: entre em uma hunt ou no Centro Pokemon.");
+    if (o.area_move) notes.push("Seu Pokemon tem o golpe de área, que o cálculo não conta. Os abates medidos corrigem isso.");
+    if (notes.length) rows.push(el("div", "hunt-detail", notes.join(" ")));
+    const next = nextSwitch(s, o);
+    if (next) rows.push(next);
+    const check = proof(s, o);
+    if (check) {
+      title(`Previsto x real em ${o.hunt[0]}`);
+      rows.push(check);
+    }
+    if (o.ranking.length) {
+      title("Melhores hunts agora");
+      rows.push(...o.ranking.map((h) => huntRow(h, kills(h), "", isHere(o, h))));
+    }
+    if (o.route.length > 1) {
+      title("Trocas seguintes");
+      rows.push(...o.route.slice(1).map((leg) => el("div", "hunt-item",
+        el("span", "hunt-name", `Nv ${leg.at_level} → ${leg.hunt} Nv ${leg.level}`), el("span", "hunt-xp", fmtXp(leg.xp_per_hour)),
+        el("span", "hunt-detail", `daqui a ${fmtDuration(leg.secs)}`), el("span", "hunt-detail", leg.unlocks_at ? "quando liberar" : ""))));
+    }
+    const known = `O app conhece ${s.knownHunts === 1 ? "1 hunt" : `${s.knownHunts} hunts`}.`;
+    rows.push(el("div", "empty-note", `${known} Para incluir mais, abra o Mapa do jogo em modo Lista, uma vez em cada região.`));
   }
   if (s.hunts.length) {
-    rows.push(el("hunt-group", "Medidas nos últimos 30 dias"));
+    title("Medidas nos últimos 30 dias");
     rows.push(...s.hunts.map((h) => {
       const exits = h.exits ? ` · ${h.exits === 1 ? "1 volta" : `${h.exits} voltas`} do Centro` : "";
-      return row(h, `${h.pokemon ? `com ${h.pokemon} · ` : ""}${kills(h)}`, `${fmtDuration(h.secs)}${exits}`);
+      return huntRow(h, `${h.pokemon ? `com ${h.pokemon} · ` : ""}${kills(h)}`, `${fmtDuration(h.secs)}${exits}`, false);
     }));
-  } else if (!s.running || s.measuring) {
-    rows.push(el("empty-note", s.running ? "Medindo. O primeiro resultado aparece em cerca de 1 minuto de hunt." : "Ligue a conta para ver as hunts medidas."));
   }
-  if (outlook && outlook.advice.action !== "alone") {
-    const known = `O app conhece ${s.knownHunts === 1 ? "1 hunt" : `${s.knownHunts} hunts`}.`;
-    rows.push(el("empty-note", `${known} Para incluir mais, abra o Mapa do jogo em modo Lista, uma vez em cada região.`));
-  }
-  $("huntsList").replaceChildren(...rows);
+  $("hxhBody").replaceChildren(...rows);
 }
 
 function renderDrawersAndButtons() {
   document.querySelectorAll(".layout-btn").forEach((b) => {
     b.classList.toggle("active", b.dataset.layout === state.layout);
   });
+  $("btnHxh").classList.toggle("active", state.drawer === "hxh");
   $("btnDashboard").classList.toggle("active", state.drawer === "dashboard");
   $("btnLives").classList.toggle("active", state.drawer === "lives");
   $("btnWiki").classList.toggle("active", state.drawer === "wiki");
@@ -432,6 +546,7 @@ function renderDrawersAndButtons() {
   $("btnSettings").classList.toggle("active", state.settingsOpen);
   document.body.classList.toggle("privacy-mode", state.privacyMode);
 
+  $("drawerHxh").classList.toggle("hidden", state.drawer !== "hxh");
   $("drawerDashboard").classList.toggle("hidden", state.drawer !== "dashboard");
   $("drawerLives").classList.toggle("hidden", state.drawer !== "lives");
   $("drawerWiki").classList.toggle("hidden", state.drawer !== "wiki");
@@ -451,6 +566,7 @@ function renderAll() {
   renderFocusBar();
   renderViewportBg();
   renderDashboard();
+  renderHxh();
   renderSystemBar();
 }
 
@@ -460,6 +576,7 @@ async function startSlot(slotId, wasHunting = false) {
   s.hunting = wasHunting;
   s.status = "loading";
   s.statusText = "Carregando...";
+  s.outlook = null;
   state.focusedSlot = slotId;
   renderAll();
   try {
@@ -567,6 +684,21 @@ function wireEvents() {
       renderAll();
       syncLayoutToBackend();
     });
+  });
+
+  $("btnHxh").addEventListener("click", () => {
+    state.drawer = state.drawer === "hxh" ? "none" : "hxh";
+    renderAll();
+    syncLayoutToBackend();
+  });
+  $("btnCloseHxh").addEventListener("click", () => {
+    state.drawer = "none";
+    renderAll();
+    syncLayoutToBackend();
+  });
+  $("btnHxhInfo").addEventListener("click", () => {
+    state.hxhInfo = !state.hxhInfo;
+    renderHxh();
   });
 
   $("btnDashboard").addEventListener("click", () => {
@@ -796,7 +928,6 @@ async function init() {
     s.pokeballs = payload.pokeballs;
     s.potions = payload.potions;
     s.revives = payload.revives;
-    s.measuring = !!payload.meter;
     // Tela vazia, queda ou login não dizem se havia hunt: vale a última leitura boa.
     if (!payload.is_blank && !payload.is_reconnecting && !payload.is_conflict && !payload.is_login) s.hunting = payload.xp_visible;
     saveSession();
@@ -805,6 +936,8 @@ async function init() {
     renderDashboard();
     loadHunts(s);
   });
+
+  await listen("hunts-updated", ({ payload }) => loadHunts(state.slots[payload - 1]));
 
   await listen("slot-alert", ({ payload }) => {
     state.events.unshift(payload);

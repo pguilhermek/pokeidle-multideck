@@ -36,9 +36,33 @@ Revives</pre>
 <script>
   // Conta quadros desenhados e batidas de timer, e manda para o run.py a cada meio segundo.
   const conta = new URLSearchParams(location.search).get("conta");
+  // A conta 2 fica na tela normal do jogo, sem o quadro da sessão: o HxH lê o cartão do Pokemon e as
+  // outras peças da tela, e conta os abates pela barra de XP do treinador.
+  if (conta === "2") {
+    hud.textContent = "treinador_dois\nNv 564\nPokedex\nbem-vindo ao jogo";
+    document.getElementById("tr-nick").textContent = "treinador_dois";
+    document.getElementById("app").insertAdjacentHTML("beforeend", `<span id="tr-level">564</span><span id="tr-xp-txt"></span>
+      <div id="hud-hunt">Larvitar · nível 290</div>
+      <span data-bxp-host><span class="bxp-total"><span>XP</span><b>+348,3%</b></span></span>
+      <button id="cena-dia-tipo" data-tipo="POISON"><span class="dia-escudo-selo"></span></button>
+      <div id="ativo-card" class="ativo-card" title="Blastoise\nclique para ver a ficha">
+        <div class="ativo-nome">Casco <span class="ativo-nv"><span class="pl-lv">Nv 562</span></span></div>
+        <div class="ativo-sub"><span class="tipo">ÁGUA</span> <span class="tm-selo">WATER</span> poder 12.345</div>
+        <div class="pk-selos"><span>P2</span><span>IV 162</span><span>Q 1,600</span><span>N 3,704</span></div>
+        <div class="barra xp"><span>1.000 / 4.000 xp</span></div>
+      </div>
+      <div id="golpes-lista"><button data-golpe="TM WATER">TM WATER</button></div>`);
+    // Um abate a cada 4 segundos, de 137.955 de XP cada um, em um nível de 15,8 milhões.
+    const inicio = Date.now();
+    setInterval(() => {
+      const abates = Math.floor((Date.now() - inicio) / 4000);
+      document.getElementById("tr-xp-txt").textContent = `${(5 + abates * 0.8722).toFixed(2).replace(".", ",")}%`;
+    }, 250);
+  }
   // A conta 3 já tem histórico (veja o run.py) e serve para testar a recomendação.
   if (conta === "3") {
     hud.firstChild.data = hud.firstChild.data.replace("treinador_teste", "treinador_tres");
+    document.getElementById("tr-nick").textContent = "treinador_tres";
     // O Mapa em modo Lista fica no fim da página, depois de um chat comprido.
     const depois = document.createElement("pre");
     depois.textContent = "09:33 fulano [12]: bom dia\n".repeat(400)
@@ -93,6 +117,7 @@ Revives</pre>
   setInterval(() => {
     const n = Math.floor((Date.now() - comeco) / 1000);
     const mostra = (el, v) => (el.textContent = v.toLocaleString("pt-BR"));
+    if (conta === "2") return;
     mostra(xp, 9243588 + n * 100000);
     mostra(lucro, 69253 - n * 100);
     mostra(abates, 67 + n);
