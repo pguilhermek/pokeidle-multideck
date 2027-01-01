@@ -137,6 +137,7 @@ async fn check(app: AppHandle, manual: bool) -> UpdateStatus {
             platform::notify(
                 "Atualização pronta",
                 &format!("A versão {version} já foi baixada. Abra o app para escolher quando instalar."),
+                false,
             );
         }
     }

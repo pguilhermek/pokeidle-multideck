@@ -92,6 +92,13 @@ pub struct Species {
     moves: Vec<Move>,
 }
 
+impl Species {
+    /// hp, atk, def, spAtk, spDef, speed.
+    pub fn base_stats(&self) -> [f64; 6] {
+        [self.hp, self.atk, self.def, self.sp_atk, self.sp_def, self.speed]
+    }
+}
+
 fn parse_species(line: &str) -> Option<(String, Species)> {
     let letter = |b: u8| b.checked_sub(b'A').map(Type::from).filter(|t| *t < TYPES.len());
     let mut fields = line.split(';');

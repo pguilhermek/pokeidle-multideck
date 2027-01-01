@@ -1,6 +1,7 @@
 <!doctype html><meta charset="utf-8"><title>PokeIdle</title>
 <canvas id="c" width="400" height="200"></canvas>
 <div id="app"><span id="tr-nick">treinador_teste</span><button id="btn-votar">Votar</button></div>
+<div id="hud-log"></div>
 <pre id="hud">treinador_teste
 Nv 407
 EQUIPE
@@ -49,6 +50,30 @@ Revives</pre>
   // gesto da pessoa. É o que permite abrir janelas aqui sem ninguém para clicar.
   // As contas dividem o perfil, e o jogo guarda cada login com o número da conta na frente.
   localStorage.setItem(`multi:${conta}:login`, `conta${conta}`);
+  // Ele também põe o número em tudo o que a página lê.
+  const ler = Storage.prototype.getItem;
+  Storage.prototype.getItem = function (k) { return ler.call(this, `multi:${conta}:${k}`); };
+  // A conta 2 captura dois Pokemon de uma vez, e o dela cai. A captura antiga não pode virar aviso.
+  // O registro só mostra 6 linhas, então a queda já sumiu da tela quando o app lê.
+  if (conta === "2" && !localStorage.getItem("capturou")) {
+    const captura = (em, nome, shiny) => ({ em, id: em, nome, level: 290, shiny, speciesId: 6, quality: 1.6, potencia: 2,
+      ivs: { hp: 27, atk: 27, def: 27, spAtk: 27, spDef: 27, speed: 27 }, lookShiny: null });
+    const espera = setInterval(() => {
+      if (!window.__multideckLog) return;
+      clearInterval(espera);
+      localStorage.setItem("multi:2:capturou", "1");
+      const agora = Date.now();
+      localStorage.setItem("multi:2:capturas-hist:treinador_teste", JSON.stringify(
+        [captura(agora, "Shiny Larvitar", true), captura(agora - 1, "Charizard", false), captura(agora - 864e5, "Antigo", false)]));
+      const registro = document.getElementById("hud-log");
+      for (const linha of ["seu pokemon desmaiou", "revive usado", ...Array(8).fill("Larvitar Nv 290 derrotado")]) {
+        const el = document.createElement("div");
+        el.textContent = linha;
+        registro.prepend(el);
+        while (registro.children.length > 6) registro.lastChild.remove();
+      }
+    }, 250);
+  }
   let proximoPopup = 0; // 1 aba, 2 login, 3 chat, 4 rajada: um por leitura, como uma pessoa clicando
   const avisa = (dados) => navigator.sendBeacon(`/popup?conta=${conta}&dados=${encodeURIComponent(JSON.stringify(dados))}`);
   Object.defineProperty(document, "title", { get() {

@@ -38,17 +38,36 @@ pub enum InstallOutcome {
 
 /// Leitura somente de texto: nunca altera a página nem simula cliques.
 ///
+/// O registro da hunt só mostra 6 linhas e perderia quedas entre duas leituras, então um observador anota
+/// as linhas que o jogo escreve ali, e cada leitura leva as anotadas. As capturas vêm do histórico que o
+/// jogo grava, que existe mesmo com os avisos dele desligados.
+///
 /// A lista do Mapa vai à parte porque fica no fim da página, depois do chat. O voto disponível é
 /// só uma marca no botão, sem texto.
 const PAGE_TEXT_SCRIPT: &str = r##"(() => {
     const text = document.body ? document.body.innerText || "" : "";
     const vote = document.querySelector("#app:not(.hidden) #btn-votar");
+    const nick = document.querySelector("#tr-nick")?.textContent || "";
+    const log = document.querySelector("#hud-log");
+    const noted = window.__multideckLog ??= { lines: [] };
+    if (log && noted.log !== log) {
+        noted.log = log;
+        new MutationObserver((changes) => {
+            for (const c of changes) for (const n of c.addedNodes) noted.lines.push(n.textContent || "");
+            noted.lines.splice(0, noted.lines.length - 1000);
+        }).observe(log, { childList: true });
+    }
+    let captures = "";
+    try { captures = localStorage.getItem("capturas-hist:" + nick.toLowerCase()) || ""; } catch {}
     const map = text.search(/^pokemon\s+nível\s+tipo$/im);
     return JSON.stringify({
         title: document.title || "",
         body: text.slice(0, 6000),
+        nick,
+        captures,
+        log: noted.lines.splice(0),
         vote: vote && {
-            nick: document.querySelector("#tr-nick")?.textContent || "",
+            nick,
             open: vote.classList.contains("tem-voto"),
             wait: document.querySelector("#vt-corpo .vt-estado.esperando")?.textContent || ""
         },

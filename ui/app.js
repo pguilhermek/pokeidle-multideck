@@ -526,6 +526,11 @@ async function loadSettingsForm() {
   $("cfgAlertDisconnect").checked = cfg.alert_disconnect;
   $("cfgAlertBetterHunt").checked = cfg.alert_better_hunt;
   $("cfgAlertVote").checked = cfg.alert_vote;
+  $("cfgAlertFaint").checked = cfg.alert_faint;
+  $("cfgNotifyCaptures").checked = cfg.notify_captures;
+  $("cfgAlertPotions").checked = cfg.alert_potions;
+  $("cfgAlertBalls").checked = cfg.alert_pokeballs;
+  $("cfgAlertRevives").checked = cfg.alert_revives;
   $("cfgAutoReloadStuck").checked = cfg.auto_reload_stuck;
   $("cfgDesktopNotif").checked = cfg.desktop_notifications;
   $("cfgIdleMinutes").value = cfg.idle_alert_minutes;
@@ -547,6 +552,11 @@ async function saveSettingsForm() {
     alert_disconnect: $("cfgAlertDisconnect").checked,
     alert_better_hunt: $("cfgAlertBetterHunt").checked,
     alert_vote: $("cfgAlertVote").checked,
+    alert_faint: $("cfgAlertFaint").checked,
+    notify_captures: $("cfgNotifyCaptures").checked,
+    alert_potions: $("cfgAlertPotions").checked,
+    alert_pokeballs: $("cfgAlertBalls").checked,
+    alert_revives: $("cfgAlertRevives").checked,
     auto_reload_stuck: $("cfgAutoReloadStuck").checked,
     desktop_notifications: $("cfgDesktopNotif").checked,
     idle_alert_minutes: Math.max(1, Math.min(60, parseInt($("cfgIdleMinutes").value, 10) || 5)),

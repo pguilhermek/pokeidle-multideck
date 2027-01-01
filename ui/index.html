@@ -215,6 +215,10 @@
               <input type="checkbox" id="cfgAlertVote" />
             </label>
             <label class="toggle-row">
+              <span>Alertar quando o Pokemon ou o time todo cair, com ou sem revive</span>
+              <input type="checkbox" id="cfgAlertFaint" />
+            </label>
+            <label class="toggle-row">
               <span>Auto-Reload seguro em aba travada/branca (após 60s, c/ cooldown)</span>
               <input type="checkbox" id="cfgAutoReloadStuck" />
             </label>
@@ -222,21 +226,25 @@
               <span>Notificações na área de trabalho</span>
               <input type="checkbox" id="cfgDesktopNotif" />
             </label>
+            <label class="toggle-row">
+              <span>Notificar cada captura, mesmo com os avisos do jogo desligados</span>
+              <input type="checkbox" id="cfgNotifyCaptures" />
+            </label>
             <label class="field-row">
               <span>Alertar produção parada após (minutos sem XP)</span>
               <input type="number" id="cfgIdleMinutes" min="1" max="60" />
             </label>
             <div class="triple-fields">
               <label>
-                <span>Alerta Poções &lt;</span>
+                <span class="check-title"><input type="checkbox" id="cfgAlertPotions" /> Poções &lt;</span>
                 <input type="number" id="cfgMinPotions" min="0" max="999" />
               </label>
               <label>
-                <span>Pokébolas &lt;</span>
+                <span class="check-title"><input type="checkbox" id="cfgAlertBalls" /> Pokébolas &lt;</span>
                 <input type="number" id="cfgMinBalls" min="0" max="999" />
               </label>
               <label>
-                <span>Revives &lt;</span>
+                <span class="check-title"><input type="checkbox" id="cfgAlertRevives" /> Revives &lt;</span>
                 <input type="number" id="cfgMinRevives" min="0" max="999" />
               </label>
             </div>
@@ -254,7 +262,7 @@
 
           <div class="settings-card full-span">
             <h3>💬 Discord Webhook (Alertas no celular / PC)</h3>
-            <p class="muted">Receba alertas de produção parada, queda de conexão, conta aberta em outro lugar ou suprimentos baixos direto no seu Discord.</p>
+            <p class="muted">Receba alertas de produção parada, queda de conexão, conta aberta em outro lugar ou Pokemon caído direto no seu Discord.</p>
             <div class="webhook-row">
               <input type="password" id="cfgWebhookUrl" placeholder="https://discord.com/api/webhooks/..." />
               <button class="mini-btn" id="btnToggleWebhookVis" title="Mostrar/ocultar URL">👁️</button>
