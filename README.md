@@ -199,7 +199,7 @@ O app soma os abates e o XP que entram entre uma leitura e outra, pela barra de 
 
 **XP/h = abates por hora × XP de cada abate × seu bônus de XP.** O botão **ℹ️** do HxH mostra essa conta com os números da sua hunt.
 
-O app lê o cartão do Pokemon em campo: nível, IV, qualidade, potência e Z-Move. Com isso ele sabe a força do Pokemon e simula a luta em cada hunt, com a recarga dos golpes, a vantagem de tipo e o tempo de andar até o próximo selvagem. Não é preciso esperar nem um abate, nem deixar o XP/h na tela do jogo.
+O app lê o cartão do Pokemon em campo: nível, IV, qualidade, potência, refino, a marca ▼ e o Z-Move. Com isso ele sabe a força do Pokemon e simula a luta em cada hunt, com a recarga dos golpes, a vantagem de tipo e o tempo de andar até o próximo selvagem. Não é preciso esperar nem um abate, nem deixar o XP/h na tela do jogo.
 
 As fórmulas são do próprio jogo. As de dano, atributos e tempo dos golpes estão na Poképédia. As de XP e Coins por abate estão em um [arquivo público do site](https://pokeidle.io/shared/sell-value.mjs). Só o tempo entre um selvagem e o próximo é estimado pelo app, com hunts medidas em contas de verdade.
 
@@ -207,8 +207,9 @@ As fórmulas são do próprio jogo. As de dano, atributos e tempo dos golpes est
 - **Próxima troca.** O app refaz a conta para cada nível que o Pokemon vai subir. A troca é no nível em que outra hunt passa a render mais que a atual, ou quando o nível do treinador libera uma melhor. Perto desse nível as duas rendem quase o mesmo, então uma diferença pequena no cálculo já muda a troca em dezenas de níveis. O painel mostra essa faixa, que diminui conforme as duas hunts são medidas.
 - **Teste** em vez de **Troque** significa que a diferença é pequena, e os primeiros abates confirmam.
 - **Empate não paga troca.** Se duas hunts rendem quase o mesmo em todos os níveis, o app não manda ir de uma para a outra.
+- **Os IVs de cada atributo.** O cartão mostra só a soma deles, e dois Pokemon com a mesma soma podem ter ataques bem diferentes. Nos iniciais a soma basta, porque eles nascem iguais para todo mundo. Nos capturados, o app procura no histórico das últimas 100 capturas do jogo. Se não achar, ou se o Pokemon tem refino, abra a ficha dele no jogo uma vez, com um clique no cartão, e o app guarda os valores. Enquanto ele não sabe, usa a média e avisa no painel.
 - **Cada conta corrige o próprio cálculo.** O que ela rende de verdade em uma hunt ajusta essa hunt e, em parte, as outras. Valem a última hora de caça e até três antes dela, se o ritmo era o mesmo: quanto mais longa a medida, menos a sorte de alguns abates pesa. Se ele ganha um Z-Move ou o cartão dele muda, a medida recomeça.
-- **Contas com um Pokemon igual dividem as medidas.** Com a mesma espécie, o mesmo cartão e os mesmos golpes, o que uma conta mede vale para as outras. Em cada nível, pesa mais a medida feita mais perto dele: o XP/h de agora segue a própria conta, e a próxima troca segue quem já está mais perto dela. Por isso a troca fica no mesmo nível para todas.
+- **Contas com um Pokemon igual dividem as medidas.** Com a mesma espécie, os mesmos stats e os mesmos golpes, como nos iniciais, o que uma conta mede vale para as outras. Se um só stat é diferente, cada Pokemon tem a própria conta e o próprio nível de troca. Em cada nível, pesa mais a medida feita mais perto dele: o XP/h de agora segue a própria conta, e a próxima troca segue quem já está mais perto dela. Por isso a troca fica no mesmo nível para todas.
 - **A tela do jogo mostra outra média**, a da sessão inteira desde o último RESET. Por isso ela pode ser um pouco diferente do real que o HxH mostra.
 - O golpe de área não entra no cálculo. A medida mostra quanto ele ajuda.
 - Hunts em que o seu Pokemon cairia o tempo todo ficam fora da lista.
@@ -217,7 +218,7 @@ As fórmulas são do próprio jogo. As de dano, atributos e tempo dos golpes est
 
 **Para conhecer as hunts, o app precisa ver o Mapa.** O nível de cada uma só aparece dentro do jogo. Abra o Mapa em modo **Lista**, uma vez em cada região, e espere uns 10 segundos em cada uma. Ele guarda os níveis para todas as contas, e só sugere hunts que o seu nível já libera.
 
-**O cálculo é uma estimativa**, com margem perto de ±8% em uma hunt onde a conta nunca foi. Em 12 medidas de contas de verdade, ele errou 4% em média e 11% no pior caso. Quatro delas são de uma noite inteira de caça, em que o erro foi de 3% em média. O gasto com poções segue quanto HP o seu Pokemon deve perder em cada hunt. O app avisa quando um golpe de lá pode tirar boa parte do HP, mas quem confirma é o teste.
+**O cálculo é uma estimativa**, com margem perto de ±8% em uma hunt onde a conta nunca foi, e maior quando o app não sabe os IVs de cada atributo. Em 12 medidas de contas de verdade, ele errou 4% em média e 11% no pior caso. Quatro delas são de uma noite inteira de caça, em que o erro foi de 3% em média. Todas são de Pokemon iniciais: com capturados, shinies e lendários, as fórmulas são as mesmas do jogo, mas nenhuma hunt deles foi medida ainda. O gasto com poções segue quanto HP o seu Pokemon deve perder em cada hunt. O app avisa quando um golpe de lá pode tirar boa parte do HP, mas quem confirma é o teste.
 
 **Para conferir o cálculo**, o [registro do aplicativo](#registro-do-aplicativo) traz uma tabela com o previsto e o real de cada 5 minutos de caça:
 

@@ -1,4 +1,4 @@
-use crate::forecast::{type_from_label, Card, Type, ZMove};
+use crate::forecast::{type_from_label, Card, Split, Type, ZMove};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
@@ -59,15 +59,45 @@ pub struct Page {
     /// "Larvitar · nível 290" ou "Centro Pokemon · Cerulean".
     pub place: String,
     pub card: Option<PageCard>,
+    /// Ficha de um Pokemon, quando a pessoa abriu.
+    pub sheet: Option<PageSheet>,
     /// "XP+348,3%", ou com um segundo bônus, que é o do Pokemon.
     pub bonus: String,
     pub day: Option<PageDay>,
+}
+
+/// Ficha de um Pokemon. Só ela mostra o IV e o refino de cada atributo.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct PageSheet {
+    /// "#1234567".
+    pub id: String,
+    /// "IV 26", na ordem de `PerStat`.
+    pub ivs: Vec<String>,
+    /// Atributo e refino dele, como ("spAtk", "+3"). Sem refino, "·".
+    pub refine: Vec<(String, String)>,
+}
+
+impl PageSheet {
+    pub fn read(&self) -> Option<(String, Split)> {
+        let digits = |text: &str| text.chars().filter(char::is_ascii_digit).collect::<String>();
+        let ivs: Vec<f64> = self.ivs.iter().filter_map(|iv| digits(iv).parse().ok()).filter(|iv| (1.0..=32.0).contains(iv)).collect();
+        let mut refine = [0.0; 6];
+        for (stat, points) in &self.refine {
+            let which = ["hp", "atk", "def", "spAtk", "spDef"].iter().position(|s| s == stat)?;
+            refine[which] = digits(points).parse().unwrap_or(0.0);
+        }
+        let id = Some(digits(&self.id)).filter(|id| !id.is_empty())?;
+        Some((id, Split { ivs: ivs.try_into().ok()?, refine }))
+    }
 }
 
 /// Cartão do Pokemon em campo.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct PageCard {
+    /// Número do Pokemon no jogo.
+    pub id: String,
     pub name: String,
     /// Primeira linha da dica do cartão: a espécie, quando o Pokemon tem apelido.
     pub hint: String,
@@ -114,6 +144,8 @@ pub struct MeterReading {
 /// O que o cartão do Pokemon em campo mostra; vazio quando não deu para ler.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct ActivePokemon {
+    /// Número do Pokemon no jogo.
+    pub id: String,
     pub name: String,
     /// Espécie, quando o nome é um apelido.
     pub species: String,
@@ -126,9 +158,9 @@ pub struct ActivePokemon {
     /// Tem o golpe que acerta vários de uma vez, que o cálculo não conta.
     pub area_move: bool,
     pub seals: Option<Seals>,
-    /// O "+5" ao lado do nome, que o cálculo não conta.
+    /// O "+5" ao lado do nome.
     pub refine: u32,
-    /// A marca "▼" ao lado do nome, que o cálculo não conta.
+    /// A marca "▼" ao lado do nome.
     pub demoralized: bool,
 }
 
@@ -252,14 +284,15 @@ fn find_active_pokemon(text: &str) -> ActivePokemon {
     };
     let types = text[name.get(0).unwrap().end()..power.start()].split_whitespace().filter_map(type_from_label);
     let seals = read_badges(&text[power.end()..], name[1].starts_with('✨'));
+    let (refine, demoralized) = (name.get(2).map_or(0, |n| parse_pt_number(n.as_str()) as u32), !name[3].is_empty());
     ActivePokemon {
         name: name[1].to_string(),
         level: name[4].parse().unwrap_or(0),
         types: types.collect(),
-        card: seals.as_ref().map(Seals::card),
+        card: seals.as_ref().map(|s| s.card().with_marks(refine, demoralized)),
         seals,
-        refine: name.get(2).map_or(0, |n| parse_pt_number(n.as_str()) as u32),
-        demoralized: !name[3].is_empty(),
+        refine,
+        demoralized,
         ..Default::default()
     }
 }
@@ -290,14 +323,16 @@ fn read_card(card: &PageCard) -> Option<ActivePokemon> {
     let parts = re_name.captures(card.name.trim())?;
     let name = Some(parts[1].to_string()).filter(|n| !n.is_empty() && level > 0)?;
     let seals = read_badges(&card.badges, name.starts_with('✨'));
+    let (refine, demoralized) = (parts.get(2).map_or(0, |n| parse_pt_number(n.as_str()) as u32), !parts[3].is_empty());
     let progress = card.xp.split_once('/').map_or(0.0, |(done, whole)| {
         (parse_pt_number(done) as f64 / parse_pt_number(whole).max(1) as f64).clamp(0.0, 1.0)
     });
     Some(ActivePokemon {
-        card: seals.as_ref().map(Seals::card),
+        id: card.id.trim().to_string(),
+        card: seals.as_ref().map(|s| s.card().with_marks(refine, demoralized)),
         seals,
-        refine: parts.get(2).map_or(0, |n| parse_pt_number(n.as_str()) as u32),
-        demoralized: !parts[3].is_empty(),
+        refine,
+        demoralized,
         species: card.hint.trim().to_string(),
         name,
         level,
@@ -664,7 +699,7 @@ Revives
         assert_eq!(le("Mewtwo Nv 350", "P2 IV 162 Q 1,600 GLITCH").card, Some(Card::new(2, 1.6, 162.0, false, true)));
         let shiny = le("✨ Shiny Tyranitar+5▼ Nv 350", "P2 IV 162 Q 1,600 N 3,704");
         assert_eq!((shiny.name.as_str(), shiny.level), ("✨ Shiny Tyranitar", 350));
-        assert_eq!(shiny.card, Some(Card::new(2, 1.6, 162.0, true, false)));
+        assert_eq!(shiny.card, Some(Card::new(2, 1.6, 162.0, true, false).with_marks(5, true)));
         assert_eq!(le("Tyranitar Nv 350", "P2 IV 162").card, None);
     }
 
@@ -783,7 +818,7 @@ Revives
         card.hp = "1200 / 4800".into();
         let t = parse_page(1, &page);
         assert_eq!((t.active.name.as_str(), t.active.species.as_str()), ("✨ Shiny Trovão", "Charizard"));
-        assert_eq!(t.active.card, Some(Card::new(2, 1.6, 162.0, true, false)));
+        assert_eq!(t.active.card, Some(Card::new(2, 1.6, 162.0, true, false).with_marks(12, true)));
         assert_eq!(t.active.z_move, Some(ZMove { kind: 1, starter: false }));
         assert_eq!((t.active.refine, t.active.demoralized, t.hp, t.level_xp), (12, true, Some((1_200, 4_800)), Some(6_000_000)));
         let seals = Seals { potency: 2, total_iv: 162.0, quality: 1.6, score: Some(3.704), shiny: true, legendary: false };

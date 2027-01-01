@@ -2680,7 +2680,7 @@ dependencies = [
 
 [[package]]
 name = "pokeidle-multideck"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "chrono",
  "gtk",

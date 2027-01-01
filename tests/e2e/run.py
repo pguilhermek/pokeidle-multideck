@@ -392,6 +392,8 @@ def confere(d):
     ok("o registro compara cada abate e o cartão com as fórmulas", bool(da_2) and all(x["pokemon"] == "Blastoise" and x["hp_cheio_real"] == "40000"
        and abs(float(x["xp_abate_treinador_real"]) / float(x["xp_abate_treinador_formula"]) - 1) < 0.01 and x["ouro_abate_real"] == x["ouro_abate_formula"]
        and abs(float(x["segundos_abate_real_mediana"].replace(",", ".")) - 4) < 0.6 for x in da_2), da_2)
+    ok("os IVs e o refino de cada atributo vêm da ficha do Pokemon", bool(da_2) and all((x["iv_por_atributo"], x["refino_por_atributo"]) ==
+       ("27 27 27 27 27 27", "0 0 0 3 0 0") for x in da_2), da_2)
     ok("o registro não leva nick nem apelido", bool(linhas) and not any(n in str(linhas) for n in ("treinador_teste", "treinador_dois", "Casco")))
     def tem(tipo, o_que, conta="", detalhe=""):
         return [x for x in app if x["tipo"] == tipo and o_que in x["o_que"] and x["conta"] == conta and detalhe in x["detalhe"]]

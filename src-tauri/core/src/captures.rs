@@ -2,7 +2,7 @@
 //!
 //! O jogo grava as últimas 100 capturas no navegador mesmo com os avisos e os sons dele desligados, e com
 //! a conta escondida. Por isso o app lê esse histórico, e não o que aparece na tela.
-use crate::forecast::species;
+use crate::forecast::{species, Split};
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
@@ -67,6 +67,14 @@ impl CaptureTracker {
         let entries = entries.into_iter().rev().filter_map(|e| serde_json::from_value::<Capture>(e).ok());
         entries.filter(|c| c.em >= self.opened_at && self.seen.insert((c.em, c.id))).collect()
     }
+}
+
+/// Os IVs com que um Pokemon foi capturado, se o histórico do jogo ainda tem a captura dele. Não mudam mais.
+pub fn split_when_caught(history: &str, id: &str) -> Option<Split> {
+    let id = id.parse::<i64>().ok()?;
+    let entries: Vec<serde_json::Value> = serde_json::from_str(history).ok()?;
+    let caught = entries.into_iter().filter_map(|e| serde_json::from_value::<Capture>(e).ok()).find(|c| c.id == Some(id))?;
+    Some(Split { ivs: caught.ivs?.all().map(f64::from), refine: [0.0; 6] })
 }
 
 /// Cada shiny tem um aviso só dele. As outras capturas da mesma leitura vão juntas, sem faltar nenhuma.

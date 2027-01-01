@@ -4,7 +4,7 @@
 //! site que calcula o preço de venda. A força do Pokemon sai do cartão dele (nível, IV, qualidade e
 //! potência). Quando o cartão não basta, ela sai de uma hunt já medida: é a força que faz a luta simulada
 //! ter o mesmo ritmo da luta de verdade.
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
@@ -52,6 +52,17 @@ const LOWEST_ROLL: f64 = 0.85;
 const AVERAGE_ROLL: f64 = 0.925;
 /// IVs vão de 1 a 32 em cada um dos 6 atributos.
 const AVERAGE_IV: f64 = 16.0;
+/// Lugar de cada atributo em `PerStat`.
+const HP: usize = 0;
+const ATK: usize = 1;
+const DEF: usize = 2;
+const SP_ATK: usize = 3;
+const SP_DEF: usize = 4;
+const SPEED: usize = 5;
+/// Dano de um Pokemon desmoralizado, a marca "▼" ao lado do nome.
+const DEMORALIZED: f64 = 0.9;
+/// Quanto os abates por hora mudam com o ataque: 10% a mais de ataque dá perto de 7% a mais de abates.
+const ATTACK_WEIGHT: f64 = 0.7;
 const MAX_IV: f64 = 32.0;
 /// O tipo do dia dobra ataque, defesa e HP.
 const DAY_BOOST: f64 = 2.0;
@@ -217,6 +228,23 @@ fn effectiveness(attack: Type, defender: &[Type]) -> f64 {
     }
 }
 
+/// Um valor por atributo: hp, atk, def, spAtk, spDef e speed, na ordem do jogo.
+pub type PerStat = [f64; 6];
+
+/// Os IVs e o refino de cada atributo. O cartão só mostra as somas.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Split {
+    pub ivs: PerStat,
+    /// Cada ponto soma 1 ao atributo de base. A velocidade não tem refino.
+    pub refine: PerStat,
+}
+
+impl Split {
+    fn sums(&self) -> (f64, f64) {
+        (self.ivs.iter().sum(), self.refine.iter().sum())
+    }
+}
+
 /// O que o cartão do Pokemon mostra sobre a força dele.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct Card {
@@ -224,21 +252,62 @@ pub struct Card {
     power: f64,
     /// O mesmo para o HP, em que a qualidade pesa mais.
     hp_power: f64,
-    /// IV médio por atributo.
-    iv: f64,
+    split: Split,
+    /// Os valores de `split` são os deste Pokemon. Sem isso, as somas vão repartidas por igual.
+    is_exact: bool,
+    /// Parte do dano que ele dá.
+    damage: f64,
 }
 
 impl Card {
-    /// Identifica o cartão no histórico.
+    /// Identifica o cartão no histórico, só com o que ele mostra.
     pub fn key(&self) -> String {
-        format!("{:.4} {:.4} {:.2}", self.power, self.hp_power, self.iv)
+        format!("{:.4} {:.4} {:.2}", self.power, self.hp_power, self.split.sums().0 / 6.0)
+    }
+
+    /// Os IVs e o refino de cada atributo, quando o app sabe quais são.
+    pub fn split(&self) -> Option<Split> {
+        self.is_exact.then_some(self.split)
+    }
+
+    /// Os IVs e o refino de verdade. Recusa os que não batem com a soma do cartão.
+    pub fn with_split(self, known: &Split) -> Self {
+        let ((ivs, refine), (known_ivs, known_refine)) = (self.split.sums(), known.sums());
+        let same = |a: f64, b: f64| (a - b).abs() < 0.5;
+        if !same(ivs, known_ivs) {
+            return self;
+        }
+        // Refinado depois da leitura: os pontos novos podem estar em qualquer atributo.
+        if !same(refine, known_refine) {
+            return Card { split: Split { ivs: known.ivs, ..self.split }, ..self };
+        }
+        Card { split: *known, is_exact: true, ..self }
+    }
+
+    /// O "+5" e a marca "▼" ao lado do nome.
+    pub fn with_marks(self, refine: u32, demoralized: bool) -> Self {
+        let each = f64::from(refine) / 5.0;
+        Card {
+            split: Split { refine: [each, each, each, each, each, 0.0], ..self.split },
+            is_exact: self.is_exact && refine == 0,
+            damage: if demoralized { DEMORALIZED } else { 1.0 },
+            ..self
+        }
     }
 
     /// `potency` vai de 1 a 5 e `total_iv` soma os 6 atributos.
     pub fn new(potency: usize, quality: f64, total_iv: f64, shiny: bool, legendary: bool) -> Self {
         let potency = POTENCY[potency.clamp(1, 5) - 1];
         let birth = potency * if shiny { 3.0 } else { 1.0 } * if legendary { 4.0 } else { 1.0 };
-        Card { power: quality.powf(0.8) * birth, hp_power: quality.powf(0.95) * birth, iv: (total_iv / 6.0).min(MAX_IV) }
+        // O jogo dá o inicial igual para todo mundo, com 27 de IV em cada atributo.
+        let is_starter = potency == POTENCY[1] && quality == 1.6 && total_iv == 162.0 && !shiny && !legendary;
+        Card {
+            power: quality.powf(0.8) * birth,
+            hp_power: quality.powf(0.95) * birth,
+            split: Split { ivs: [(total_iv / 6.0).min(MAX_IV); 6], refine: [0.0; 6] },
+            is_exact: is_starter,
+            damage: 1.0,
+        }
     }
 }
 
@@ -259,7 +328,7 @@ impl Fighter {
 
     /// Descobre a força pelo ritmo em uma hunt já medida.
     pub fn from_measure(me: Species, level: f64, ground: &Ground, kills_h: f64) -> Option<Self> {
-        let with = |power: f64| Self::from_card(me.clone(), level, Card { power, hp_power: power, iv: AVERAGE_IV });
+        let with = |power: f64| Self::from_card(me.clone(), level, Card { power, hp_power: power, ..Card::new(1, 1.0, 6.0 * AVERAGE_IV, false, false) });
         let (mut low, mut high) = (1e-3_f64, 1e6_f64);
         for _ in 0..30 {
             let middle = (low * high).sqrt();
@@ -285,12 +354,26 @@ impl Fighter {
     }
 
     /// Atributo sem a qualidade e a potência, que no HP pesam de outro jeito.
-    fn base_stat(&self, base: f64, day_type: Option<Type>) -> f64 {
-        (base + 2.0 * self.card.iv) * self.level / 100.0 * day_boost(&self.me, day_type)
+    fn base_stat(&self, which: usize, day_type: Option<Type>) -> f64 {
+        let Split { ivs, refine } = self.card.split;
+        (self.me.base_stats()[which] + refine[which] + 2.0 * ivs[which]) * self.level / 100.0 * day_boost(&self.me, day_type)
     }
 
-    fn stat(&self, base: f64, day_type: Option<Type>) -> f64 {
-        self.base_stat(base, day_type) * self.card.power
+    fn stat(&self, which: usize, day_type: Option<Type>) -> f64 {
+        self.base_stat(which, day_type) * self.card.power
+    }
+
+    /// Erro típico dos abates por hora só por não saber quanto do IV e do refino está no ataque.
+    pub fn split_error(&self) -> f64 {
+        if self.card.is_exact {
+            return 0.0;
+        }
+        let (ivs, refine) = self.card.split.sums();
+        // Cada IV vai de 1 a 32, e os outros cinco seguram a soma.
+        let iv = ivs / 6.0;
+        let iv_spread = ((iv - 1.0) * (MAX_IV - iv) / 3.0 * 5.0 / 6.0).max(0.0).sqrt();
+        let attack = self.me.atk.max(self.me.sp_atk) + 2.0 * iv + refine / 5.0;
+        ATTACK_WEIGHT * (2.0 * iv_spread).hypot(0.4 * refine) / attack
     }
 
     /// Simula a luta. O Pokemon usa sempre o golpe pronto que tira mais HP, como no jogo.
@@ -302,12 +385,12 @@ impl Fighter {
             basic: f64,
         }
         let me = &self.me;
-        let (atk, sp_atk) = (self.stat(me.atk, ground.day_type), self.stat(me.sp_atk, ground.day_type));
+        let (atk, sp_atk) = (self.stat(ATK, ground.day_type), self.stat(SP_ATK, ground.day_type));
         let targets: Vec<Target> = ground.wild.iter().map(|w| {
             let boost = ground.wild_boost(w);
             let hit = |kind: Type, physical: bool, power: f64| {
                 let ratio = if physical { atk / stat(w.def, ground.level) } else { sp_atk / stat(w.sp_def, ground.level) };
-                damage(self.level, power, ratio / boost, kind, me, w)
+                self.card.damage * damage(self.level, power, ratio / boost, kind, me, w)
             };
             let mut hits: Vec<(usize, f64)> = me.moves.iter().map(|m| hit(m.kind, m.physical, m.power)).enumerate().collect();
             hits.retain(|h| h.1 > 0.0);
@@ -322,8 +405,8 @@ impl Fighter {
             return 0.0;
         }
 
-        // O IV de velocidade encurta as esperas. O cartão só mostra a soma, então vale a média.
-        let iv = self.card.iv;
+        // O IV de velocidade encurta as esperas.
+        let iv = self.card.split.ivs[SPEED];
         let between_moves = (0.9 - 0.01 * iv).max(0.4);
         let basic_secs = 2.0 - 0.01 * iv;
         let recharge = 1.0 - (me.speed / 20.0).min(6.0 + (me.speed - 120.0).max(0.0) / 40.0).min(7.0) / 100.0 * iv / MAX_IV;
@@ -364,7 +447,7 @@ impl Fighter {
 
     /// HP cheio na luta.
     pub fn max_hp(&self, day_type: Option<Type>) -> f64 {
-        12.0 * self.base_stat(self.me.hp, day_type) * self.card.hp_power
+        12.0 * self.base_stat(HP, day_type) * self.card.hp_power
     }
 
     /// O quanto ele apanha em uma hunt em que faz `kills_h` abates por hora.
@@ -377,7 +460,7 @@ impl Fighter {
         for w in &ground.wild {
             let boost = ground.wild_boost(w);
             let hit = |kind: Type, physical: bool, power: f64| {
-                let (atk, def) = if physical { (w.atk, me.def) } else { (w.sp_atk, me.sp_def) };
+                let (atk, def) = if physical { (w.atk, DEF) } else { (w.sp_atk, SP_DEF) };
                 let ratio = stat(atk, ground.level) * boost / self.stat(def, ground.day_type);
                 WILD_DAMAGE * damage(f64::from(ground.level), power, ratio, kind, w, me)
             };
@@ -537,6 +620,65 @@ mod tests {
             Fighter::from_card(species("Gengar").unwrap().clone(), 200.0, Card::new(1, 1.0, 96.0, shiny, legendary)).kills_per_hour(&larvitar)
         };
         assert!(ritmo(false, false) < ritmo(true, false) && ritmo(true, false) < ritmo(false, true));
+    }
+
+    /// Charizard capturado: IV 127, Q 1,571, com os IVs em outros atributos ou no ataque especial, que ele usa.
+    fn capturado(ivs: PerStat, refine: PerStat) -> Card {
+        let total = refine.iter().sum::<f64>() as u32;
+        Card::new(3, 1.571, ivs.iter().sum(), false, false).with_marks(total, false).with_split(&Split { ivs, refine })
+    }
+
+    fn abates(card: Card) -> f64 {
+        Fighter::from_card(species("Charizard").unwrap().clone(), 700.0, card).kills_per_hour(&ground("Nincada", 500))
+    }
+
+    #[test]
+    fn o_mesmo_cartao_rende_diferente_com_os_ivs_em_outro_lugar() {
+        let (fraco, forte) = (capturado([24.0, 24.0, 25.0, 6.0, 24.0, 24.0], [0.0; 6]), capturado([19.0, 19.0, 19.0, 32.0, 19.0, 19.0], [0.0; 6]));
+        assert_eq!(fraco.key(), forte.key());
+        let so_o_cartao = Card::new(3, 1.571, 127.0, false, false);
+        let (fraco_rende, forte_rende) = (abates(fraco) / abates(so_o_cartao), abates(forte) / abates(so_o_cartao));
+        assert!(fraco_rende < 0.95 && forte_rende > 1.05, "{fraco_rende} {forte_rende}");
+        assert_eq!((fraco.split().is_some(), so_o_cartao.split()), (true, None));
+        // O do jogo é o mesmo em todas as contas, então a soma já diz tudo.
+        assert_eq!(Card::new(2, 1.6, 162.0, false, false).split(), Some(Split { ivs: [27.0; 6], refine: [0.0; 6] }));
+        // Uma ficha que não bate com o cartão é de outro Pokemon.
+        assert_eq!(so_o_cartao.with_split(&Split { ivs: [27.0; 6], refine: [0.0; 6] }), so_o_cartao);
+    }
+
+    #[test]
+    fn refino_soma_no_atributo_e_desmoralizado_bate_menos() {
+        let ivs = [21.0, 21.0, 21.0, 22.0, 21.0, 21.0];
+        let sem = capturado(ivs, [0.0; 6]);
+        let (no_ataque, na_defesa) = (capturado(ivs, [0.0, 0.0, 0.0, 20.0, 0.0, 0.0]), capturado(ivs, [0.0, 0.0, 20.0, 0.0, 0.0, 0.0]));
+        assert!(abates(no_ataque) > 1.03 * abates(sem) && abates(na_defesa) == abates(sem));
+        // Cada ponto vale 1 no atributo de base, e cada IV, 2.
+        assert_eq!(abates(no_ataque), abates(Card { split: Split { ivs: [21.0, 21.0, 21.0, 32.0, 21.0, 21.0], refine: [0.0; 6] }, ..sem }));
+        // Refinado de novo depois da leitura: os IVs seguem certos, e o refino volta a ser uma dúvida.
+        let depois = sem.with_marks(5, false).with_split(&Split { ivs, refine: [0.0; 6] });
+        assert_eq!((depois.split(), depois.split.ivs, depois.split.refine[1]), (None, ivs, 1.0));
+        let desmoralizado = abates(sem.with_marks(0, true).with_split(&sem.split)) / abates(sem);
+        assert!((0.88..0.98).contains(&desmoralizado), "{desmoralizado}");
+    }
+
+    #[test]
+    fn a_duvida_de_so_saber_a_soma_dos_ivs_cobre_a_diferenca() {
+        // Sorteia nascimentos, e compara cada um com o que o app diria só com a soma dele.
+        let mut seed = 7_u64;
+        let mut iv = || {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            1.0 + ((seed >> 33) % 32) as f64
+        };
+        let mut errors = Vec::new();
+        for _ in 0..150 {
+            let ivs: PerStat = std::array::from_fn(|_| iv());
+            let guess = Card::new(3, 1.571, ivs.iter().sum(), false, false);
+            let doubt = Fighter::from_card(species("Charizard").unwrap().clone(), 700.0, guess).split_error();
+            errors.push((abates(capturado(ivs, [0.0; 6])) / abates(guess)).ln() / doubt);
+        }
+        let usual = (errors.iter().map(|e| e * e).sum::<f64>() / errors.len() as f64).sqrt();
+        assert!((0.7..1.3).contains(&usual), "{usual}");
+        assert_eq!(do_cartao("Charizard", 700).split_error(), 0.0);
     }
 
     #[test]

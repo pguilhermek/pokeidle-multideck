@@ -517,7 +517,7 @@ function renderHxhInfo(o) {
     const fight = Math.max(0, secs - o.walk_secs);
     lines.push(el("p", "", `Cada abate em ${h.hunt} leva ${fmtNumber(secs, 1)} s: cerca de ${fmtNumber(Math.min(secs, o.walk_secs), 1)} s andando até o próximo selvagem aparecer e ${fmtNumber(fight, 1)} s de luta.`));
   }
-  lines.push(el("p", "", "A luta é simulada golpe a golpe com as fórmulas da Poképédia: nível, IV, qualidade e potência do seu Pokemon, os golpes dele com o tempo de recarga, a vantagem de tipo, a tipagem do dia e a vida e a defesa dos selvagens. O XP de cada abate depende só do nível da hunt."));
+  lines.push(el("p", "", "A luta é simulada golpe a golpe com as fórmulas da Poképédia: nível, IV, refino, qualidade e potência do seu Pokemon, os golpes dele com o tempo de recarga, a vantagem de tipo, a tipagem do dia e a vida e a defesa dos selvagens. O XP de cada abate depende só do nível da hunt."));
   const own = o?.checked_hunts
     ? `${o.checked_hunts === 1 ? "Na hunt que esta conta já mediu" : `Nas ${o.checked_hunts} hunts que esta conta já mediu`}, o previsto errou ${fmtNumber(o.average_error, 1)}% em média.`
     : "Em 12 medidas de contas de verdade, o previsto errou 4% em média e 11% no pior caso.";
@@ -548,6 +548,7 @@ function renderHxh() {
     const notes = [];
     if (o.missing_day_type) notes.push("Falta ler a tipagem do dia: entre em uma hunt ou no Centro Pokemon.");
     if (o.area_move) notes.push("Seu Pokemon tem o golpe de área, que o cálculo não conta. Os abates medidos corrigem isso.");
+    if (o.needs_sheet) notes.push(`O cartão do ${o.pokemon} não mostra quanto do IV e do refino está no ataque. Abra a ficha dele no jogo uma vez, com um clique no cartão, e o cálculo fica mais certo.`);
     if (notes.length) rows.push(el("div", "hunt-detail", notes.join(" ")));
     const next = nextSwitch(s, o);
     if (next) rows.push(next);
