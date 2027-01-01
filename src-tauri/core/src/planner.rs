@@ -79,6 +79,8 @@ pub struct Outlook {
     pub missing_day_type: bool,
     /// O Pokemon tem o golpe de área, e só a medida mostra quanto ele ajuda.
     pub area_move: bool,
+    /// O app não sabe quanto do IV ou do refino está em cada atributo: a ficha dele no jogo mostra.
+    pub needs_sheet: bool,
 }
 
 /// Recomendação para a pessoa. O app só mostra: quem troca de hunt é ela, no jogo.
@@ -216,6 +218,8 @@ fn at_level(notes: &[Note], level: f64) -> Option<(f64, f64)> {
 struct Correction {
     /// Quadrado do erro típico que é de cada hunt.
     own: f64,
+    /// Erro típico que é do Pokemon, e por isso o mesmo em todas as hunts.
+    common: f64,
     /// As medidas de cada hunt medida.
     notes: Vec<Vec<Note>>,
 }
@@ -224,7 +228,7 @@ impl Correction {
     /// A parte do erro que é da conta inteira e aparece em todas as medidas dela, e o quadrado da dúvida.
     fn shared(&self, level: f64, skip: Option<usize>) -> (f64, f64) {
         let known = self.notes.iter().enumerate().filter(|(i, _)| Some(*i) != skip).filter_map(|(_, n)| at_level(n, level));
-        let (sum, weight) = known.fold((0.0, SHARED_ERROR.powi(-2)), |(sum, weight), (ratio, noise)| {
+        let (sum, weight) = known.fold((0.0, self.common.powi(-2)), |(sum, weight), (ratio, noise)| {
             let w = 1.0 / (self.own + noise);
             (sum + ratio * w, weight + w)
         });
@@ -290,23 +294,25 @@ struct Scene<'a> {
     day_type: Option<Type>,
     secs_left_today: f64,
     bonus: f64,
-    /// Ficha do Pokemon em campo.
+    /// Cartão do Pokemon em campo.
     build: Option<String>,
 }
 
 impl Scene<'_> {
     fn is_mine(&self, r: &Record) -> bool {
-        r.trainer == self.now.trainer && r.pokemon == self.now.active.name && (0..KEEP_DAYS).contains(&(self.day - r.day))
+        r.trainer == self.now.trainer && r.is_of(&self.now.active.name, &self.now.active.id) && (0..KEEP_DAYS).contains(&(self.day - r.day))
     }
 
     fn is_here(&self, hunt: &str, level: u32) -> bool {
         self.now.hunt.as_ref().is_some_and(|(h, l)| h == hunt && *l == level)
     }
 
-    /// Medida de outra conta com um Pokemon igual a este, no mesmo nível ou em outro. Onde a tipagem do dia
-    /// mexe nos selvagens, o Shield do Novato de cada conta muda a luta, e a medida não serve.
+    /// Medida de outro Pokemon igual a este, como os iniciais, no mesmo nível ou em outro: mesma espécie, mesmo
+    /// cartão, mesmos golpes e o mesmo IV em cada atributo. Sem saber os IVs de cada um, não são iguais. Onde a
+    /// tipagem do dia mexe nos selvagens, o Shield do Novato de cada conta muda a luta, e a medida não serve.
     fn is_twin(&self, r: &Record) -> bool {
-        self.build.as_ref() == Some(&r.build) && !self.is_mine(r) && (0..KEEP_DAYS).contains(&(self.day - r.day))
+        let split = self.now.active.card.and_then(|c| c.split());
+        self.build.as_ref() == Some(&r.build) && split.is_some() && split == r.split && !self.is_mine(r) && (0..KEEP_DAYS).contains(&(self.day - r.day))
             && !self.history.day_types.get(&r.day).is_some_and(|d| self.history.wild(&r.hunt).iter().any(|w| w.has_type(*d)))
     }
 
@@ -435,6 +441,7 @@ impl Planner {
             checked_hunts: errors.len(),
             missing_day_type: scene.day_type.is_none(),
             area_move: now.active.area_move,
+            needs_sheet: now.active.card.is_some_and(|c| c.split().is_none()),
         }
     }
 
@@ -612,7 +619,9 @@ impl Planner {
 
         // Parte do erro é da conta inteira, e aparece em todas as medidas dela. O resto é de cada hunt.
         let own = self.measure_noise.map_or(CARD_ERROR, |noise| MEASURE_ERROR.hypot(noise)).powi(2) - SHARED_ERROR.powi(2);
-        self.correction = Correction { own, notes };
+        // Sem saber quanto do IV está no ataque, o cálculo pode errar mais, e para o mesmo lado em todas as hunts.
+        let unknown = self.fighter.as_ref().filter(|_| self.measure_noise.is_none()).map_or(0.0, Fighter::split_error);
+        self.correction = Correction { own, common: SHARED_ERROR.hypot(unknown), notes };
         // O previsto de cada hunt não usa a medida dela, só as das outras: é o que o app dizia antes da troca.
         let checks = checks.into_iter().map(|(i, check)| {
             let (mean, _) = self.correction.shared(check.pokemon_level, Some(i));
@@ -852,7 +861,7 @@ fn compact(n: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::forecast::{Card, ZMove};
+    use crate::forecast::{Card, Split, ZMove};
     use crate::hunts::{Levels, Sample, Spot, HORDE};
     use crate::parser::{ActivePokemon, Area, XpBonus};
 
@@ -911,9 +920,10 @@ mod tests {
         fn caca(&mut self, day: i64, hunt: &str, level: u32, kills: u64, kills_h: f64, coins_h: f64) {
             let secs = kills as f64 * 3600.0 / kills_h;
             let sample = Sample {
-                spot: Spot { trainer: self.now.trainer.clone(), hunt: hunt.into(), level, pokemon: self.now.active.name.clone() },
+                spot: Spot { trainer: self.now.trainer.clone(), hunt: hunt.into(), level, pokemon: self.now.active.name.clone(), id: self.now.active.id.clone() },
                 xp_bonus: 400.0, secs, xp: (kills as f64 * xp_per_kill(level) * 5.0) as u64, coins: Some((secs / 3600.0 * coins_h) as i64),
-                kills, away: false, pokemon_level: self.now.active.level, build: build_of(&self.now.active), from: Levels::default(), to: Levels::default(),
+                kills, away: false, pokemon_level: self.now.active.level, build: build_of(&self.now.active),
+                split: self.now.active.card.and_then(|c| c.split()), from: Levels::default(), to: Levels::default(),
             };
             let known = self.history.areas.clone();
             self.history.add(sample, day);
@@ -1248,6 +1258,73 @@ mod tests {
         c.mede("Sunkern", 200, 40, 900.0, 0.0);
         c.now.trainer = "conta".into();
         assert_eq!(rende(&c.olha(), "Sunkern").known_kills, 0);
+    }
+
+    /// Uma conta com um Pikachu capturado, de número `id`, com a mesma soma de IVs e o ataque especial em `sp_atk`.
+    fn pikachu(id: &str, sp_atk: f64) -> Conta {
+        let resto = (126.0 - sp_atk) / 5.0;
+        let split = Split { ivs: [resto, resto, resto, sp_atk, resto, resto], refine: [0.0; 6] };
+        let mut c = Conta::nova("Pikachu", 700, 1_170, &VIZINHAS).em("Wurmple", 500);
+        c.now.trainer = format!("conta {id}");
+        c.now.active.id = id.into();
+        c.now.active.card = Some(Card::new(3, 1.5, 126.0, false, false).with_split(&split));
+        c
+    }
+
+    #[test]
+    fn a_mesma_especie_com_outros_stats_tem_a_propria_conta() {
+        let (mut a, mut c) = (pikachu("1", 31.0), pikachu("2", 6.0));
+        let (de_a, de_c) = (a.olha(), c.olha());
+        assert!(de_a.ranking[0].xp_per_hour > 1.1 * de_c.ranking[0].xp_per_hour, "quem tem mais ataque rende mais");
+        assert!(!de_a.needs_sheet && !de_c.needs_sheet);
+
+        // O que um mede não vale para o outro, mas vale para um gêmeo de verdade em outra conta.
+        let (hunt, level) = (c.now.hunt.clone().unwrap().0, c.now.hunt.clone().unwrap().1);
+        let ritmo = 1.3 * rende(&de_c, &hunt).kills_per_hour;
+        c.mede(&hunt, level, 12, ritmo, 0.0);
+        let mut gemeo = pikachu("3", 6.0);
+        (a.history, gemeo.history) = (c.history.clone(), c.history.clone());
+        assert_eq!(a.olha().ranking, de_a.ranking);
+        assert!(perto(rende(&gemeo.olha(), &hunt).kills_per_hour, ritmo, 0.05));
+
+        // Sem saber onde estão os IVs, ninguém é igual a ninguém, e o app pede a ficha.
+        gemeo.now.active.card = Some(Card::new(3, 1.5, 126.0, false, false));
+        let o = gemeo.olha();
+        assert!(o.needs_sheet && !perto(rende(&o, &hunt).kills_per_hour, ritmo, 0.05));
+    }
+
+    #[test]
+    fn dois_da_mesma_especie_na_mesma_conta_nao_dividem_medida() {
+        let mut c = pikachu("1", 6.0);
+        let (hunt, level) = c.now.hunt.clone().unwrap();
+        let ritmo = 1.3 * rende(&c.olha(), &hunt).kills_per_hour;
+        c.mede(&hunt, level, 12, ritmo, 0.0);
+        let outro = pikachu("2", 31.0);
+        let previsto = pikachu("2", 31.0).olha();
+        c.now.active = outro.now.active;
+        assert_eq!(c.olha().ranking, previsto.ranking);
+        // Trocar de volta não perde o que já foi medido.
+        c.now.active = pikachu("1", 6.0).now.active;
+        assert!(perto(rende(&c.olha(), &hunt).kills_per_hour, ritmo, 0.05));
+    }
+
+    #[test]
+    fn sem_os_ivs_uma_medida_corrige_mais_as_outras_hunts() {
+        // A diferença entre o previsto e o real pode ser do ataque dele, que é o mesmo em todo lugar.
+        let corrige = |sabe: bool| {
+            let mut c = pikachu("1", 21.0);
+            if !sabe {
+                c.now.active.card = Some(Card::new(3, 1.5, 126.0, false, false));
+            }
+            let (hunt, level) = c.now.hunt.clone().unwrap();
+            let antes = c.olha();
+            c.mede(&hunt, level, 12, 1.15 * rende(&antes, &hunt).kills_per_hour, 0.0);
+            let depois = c.olha();
+            let outra = antes.ranking.iter().find(|h| h.hunt != hunt).unwrap();
+            rende(&depois, &outra.hunt).kills_per_hour / outra.kills_per_hour
+        };
+        let (sabendo, sem_saber) = (corrige(true), corrige(false));
+        assert!(1.0 < sabendo && sabendo + 0.01 < sem_saber && sem_saber < 1.15, "{sabendo} {sem_saber}");
     }
 
     #[test]

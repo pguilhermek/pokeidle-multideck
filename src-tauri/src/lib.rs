@@ -129,7 +129,12 @@ fn read_slot_snapshot(app: AppHandle, state: Arc<SharedState>, slot_id: u8) {
     platform::read_page_text(&wv, move |json| match serde_json::from_str::<RawDomSnapshot>(&json) {
         Ok(snap) => {
             diary::on_answer(asked.elapsed());
-            let telemetry = parse_page(slot_id, &snap.page);
+            let mut telemetry = parse_page(slot_id, &snap.page);
+            {
+                let mut hunts = state.hunts.lock().unwrap();
+                let is_new = hunts.history.complete(&mut telemetry.active, snap.page.sheet.as_ref(), &snap.captures);
+                hunts.unsaved |= is_new;
+            }
             watch_account(&state, &telemetry, &snap.page);
             check_vote(&app, &state, &telemetry, snap.vote.as_ref());
             check_captures(&state, slot_id, &snap);

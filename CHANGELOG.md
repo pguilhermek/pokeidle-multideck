@@ -2,7 +2,10 @@
 
 ## 0.1.8
 
-- **Contas com um Pokemon igual trocam de hunt no mesmo nível.** Com a mesma espécie, o mesmo cartão e os mesmos golpes, as contas agora somam o que cada uma mediu. Antes, com poucos minutos de caça, a sorte de cada conta empurrava a troca para um lado: dois Charizards iguais recebiam Nv 935 e Nv 978. O XP/h de agora continua seguindo a própria conta.
+- **Contas com um Pokemon igual trocam de hunt no mesmo nível.** Com a mesma espécie, os mesmos stats e os mesmos golpes, as contas agora somam o que cada uma mediu. Antes, com poucos minutos de caça, a sorte de cada conta empurrava a troca para um lado: dois Charizards iguais recebiam Nv 935 e Nv 978. O XP/h de agora continua seguindo a própria conta.
+- **O cálculo agora usa o ataque de verdade de cada Pokemon.** O cartão do jogo mostra só a soma dos IVs, e o app a repartia por igual entre os atributos. Isso é certo nos iniciais, que nascem iguais para todo mundo, mas dois Pokemon capturados com a mesma soma podem ter ataques bem diferentes. Agora os IVs de cada atributo vêm do histórico das últimas 100 capturas do jogo, ou da ficha do Pokemon, que basta abrir uma vez. Sem eles, o painel avisa.
+- **Refino e a marca ▼ entram no cálculo.** Cada ponto de refino soma no atributo em que foi posto, e um Pokemon desmoralizado bate 10% menos.
+- **Cada Pokemon tem as próprias medidas.** Dois da mesma espécie na mesma conta não se misturam mais.
 - **A próxima troca para de mudar de lugar.** O cálculo agora usa até 4 horas de caça no mesmo ritmo, e não só a última, então a sorte de alguns abates pesa menos. Em uma noite de verdade, a hunt da próxima troca de uma conta mudou 21 vezes. Com as mesmas medidas e o cálculo novo, nenhuma.
 - **Hunts empatadas não pagam troca.** O HxH não manda mais ir de uma hunt para outra que rende quase o mesmo em todos os níveis.
 - **Fim do alarme falso ao abrir o app.** Abates que chegavam juntos pareciam um Pokemon muito mais forte, e o HxH podia mandar para uma hunt alta demais. Agora são precisas 3 hordas para desmentir o cartão, e o aviso de troca só sai se a recomendação se mantém por um minuto.
@@ -10,6 +13,7 @@
 - Com poucos abates, o painel diz que a medida ainda é curta, em vez de dizer que o previsto confere.
 - A barra de baixo mostra a hora do último aviso, e os avisos comuns saem dela depois de 10 minutos.
 - **Um emoji no chat não atrapalha mais a leitura da conta.** Quando o texto era cortado no meio de um emoji, aquela leitura se perdia, com os avisos de queda dela. Se durasse um minuto, o app achava que a página tinha travado e recarregava todas as contas.
+- O registro traz os IVs e o refino de cada atributo, quando o app sabe.
 - O registro diz qual processo da página caiu, e de qual conta é cada leitura que falhou.
 
 ## 0.1.7

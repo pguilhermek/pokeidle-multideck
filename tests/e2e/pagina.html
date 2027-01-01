@@ -46,14 +46,20 @@ Revives</pre>
       <div id="hud-hunt">Larvitar · nível 290</div>
       <span data-bxp-host><span class="bxp-total"><span>XP</span><b>+348,3%</b></span></span>
       <button id="cena-dia-tipo" data-tipo="POISON"><span class="dia-escudo-selo"></span></button>
-      <div id="ativo-card" class="ativo-card" title="Blastoise\nclique para ver a ficha">
-        <div class="ativo-nome">Casco <span class="ativo-nv"><span class="pl-lv">Nv 562</span></span></div>
+      <div id="ativo-card" class="ativo-card" data-id="77" title="Blastoise\nclique para ver a ficha">
+        <div class="ativo-nome">Casco <b>+3</b> <span class="ativo-nv"><span class="pl-lv">Nv 562</span></span></div>
         <div class="ativo-sub"><span class="tipo">ÁGUA</span> <span class="tm-selo">WATER</span> poder 12.345</div>
         <div class="pk-selos"><span>P2</span><span>IV 162</span><span>Q 1,600</span><span>N 3,704</span></div>
         <div class="barra hp"><span>30000 / 40000</span></div>
         <div class="barra xp"><span>1.000 / 4.000 xp</span></div>
       </div>
-      <div id="golpes-lista"><button data-golpe="TM WATER">TM WATER</button></div>`);
+      <div id="golpes-lista"><button data-golpe="TM WATER">TM WATER</button></div>
+      <div id="ficha"><div id="ficha-corpo">
+        <div class="fi-stats-duo">${"<div><b>1.234</b><em class='fi-iv'>IV 27</em></div>".repeat(6)}</div>
+        <div class="fi-stats-refino">${["hp", "atk", "def", "spAtk", "spDef"].map((stat) =>
+          `<div><em class="fi-refino-mais">${stat === "spAtk" ? "+3" : "·"}</em><button class="fi-refino-bt" data-stat="${stat}">+1</button></div>`).join("")}</div>
+        <span class="txt-num">1 de 2</span><span class="txt-num">#77</span>
+      </div></div>`);
     // Um abate a cada 4 segundos, de 137.955 de XP cada um, em um nível de 15,8 milhões.
     const inicio = Date.now();
     let contados = 0;

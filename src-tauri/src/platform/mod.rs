@@ -68,6 +68,8 @@ const PAGE_TEXT_SCRIPT: &str = r##"(() => {
     const card = document.querySelector("#ativo-card:not(.vazio)");
     const name = [...(card?.querySelector(".ativo-nome")?.childNodes || [])].filter((n) => !n.classList?.contains("ativo-nv"));
     const day = document.querySelector("#cena-dia-tipo:not(.hidden)");
+    const sheet = document.querySelector("#ficha:not(.hidden) #ficha-corpo");
+    const all = (selector) => [...(sheet?.querySelectorAll(selector) || [])];
     return JSON.stringify({
         title: document.title || "",
         body: text.slice(0, 6000),
@@ -86,7 +88,13 @@ const PAGE_TEXT_SCRIPT: &str = r##"(() => {
         place: read("#hud-hunt"),
         bonus: read("[data-bxp-host] .bxp-total"),
         day: day && { kind: day.dataset.tipo || "", shield: !!day.querySelector(".dia-escudo-selo") },
+        sheet: sheet && {
+            id: all(".txt-num").map((n) => n.textContent.trim()).find((id) => /^#\d+$/.test(id)) || "",
+            ivs: [...(sheet.querySelector(".fi-stats-duo")?.querySelectorAll(".fi-iv") || [])].map((n) => n.textContent),
+            refine: all(".fi-stats-refino .fi-refino-bt").map((b) => [b.dataset.stat || "", read(".fi-refino-mais", b.parentElement)])
+        },
         card: card && {
+            id: card.dataset.id || "",
             name: name.map((n) => n.textContent).join(""),
             hint: card.title.split("\n")[0],
             level: read(".pl-lv", card),

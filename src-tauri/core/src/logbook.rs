@@ -8,7 +8,7 @@
 //! Aproveita as leituras que o app já faz. Nome de treinador e apelido de Pokemon ficam de fora.
 use crate::captures::nota_from_total_iv;
 use crate::faints::{count_lines, LogLine};
-use crate::forecast::{gold_per_kill, is_shielded, species, total_xp, type_name, xp_per_kill, Fighter, Ground, Species, Type, WALK_SECS};
+use crate::forecast::{gold_per_kill, is_shielded, species, total_xp, type_name, xp_per_kill, Fighter, Ground, PerStat, Species, Split, Type, WALK_SECS};
 use crate::hunts::{game_day, History, Levels, Sample, Situation};
 use crate::parser::{ActivePokemon, Place, SlotTelemetry};
 use crate::planner::{Leg, Outlook};
@@ -21,9 +21,9 @@ const STALE_SECS: i64 = 300;
 /// Entre dois abates com mais tempo que isto, a conta parou de caçar.
 const MAX_BETWEEN_KILLS_MS: i64 = 60_000;
 
-const COLUMNS: [&str; 85] = [
+const COLUMNS: [&str; 87] = [
     "versao", "inicio", "fim", "conta", "hunt", "hunt_nivel", "selvagens_diferentes",
-    "pokemon", "p", "iv", "q", "shiny", "lendario", "refino", "desmoralizado", "z_move", "z_do_inicial", "golpe_de_area",
+    "pokemon", "p", "iv", "q", "shiny", "lendario", "refino", "iv_por_atributo", "refino_por_atributo", "desmoralizado", "z_move", "z_do_inicial", "golpe_de_area",
     "bonus_xp_treinador", "bonus_xp_pokemon", "tipo_do_dia",
     "treinador_nivel_inicio", "treinador_nivel_fim", "pokemon_nivel_inicio", "pokemon_nivel_fim", "pokemon_nivel_fim_previsto",
     "segundos", "abates", "xp", "coins", "abates_lidos_em",
@@ -346,6 +346,9 @@ impl Stretch {
         let pokemon = [&a.species, &a.name].into_iter().find(|n| species(n).is_some()).map_or("nome próprio", |n| n.as_str());
         let pokemon = text(pokemon.trim_start_matches(|ch: char| !ch.is_alphanumeric()));
         let seal = |read: fn(&crate::parser::Seals) -> f64, digits| optional(a.seals.as_ref().map(read), digits);
+        // Na ordem do jogo: hp, atk, def, spAtk, spDef e speed. Vazio enquanto o app só sabe a soma.
+        let split = a.card.and_then(|c| c.split());
+        let per_stat = |read: fn(Split) -> PerStat| split.map_or_else(String::new, |s| read(s).map(|n| n.to_string()).join(" "));
         let (hunt_level, shown, events) = (c.hunt.1, &self.shown, &self.events);
         let ground = Ground { wild: self.wild.clone(), level: hunt_level, day_type: c.day_type, shielded: c.shielded };
         let fighter = self.fighter((self.from.pokemon + self.to.pokemon) / 2.0);
@@ -373,7 +376,7 @@ impl Stretch {
             version.into(), when(self.start), when(self.end), account.to_string(), text(&c.hunt.0), hunt_level.to_string(), self.wild.len().to_string(),
             pokemon.clone(), seal(|s| s.potency as f64, 0), seal(|s| s.total_iv, 0), seal(|s| s.quality, 3),
             a.seals.map_or_else(String::new, |s| yes(s.shiny)), a.seals.map_or_else(String::new, |s| yes(s.legendary)),
-            a.refine.to_string(), yes(a.demoralized),
+            a.refine.to_string(), per_stat(|s| s.ivs), per_stat(|s| s.refine), yes(a.demoralized),
             a.z_move.map_or("", |z| type_name(z.kind)).into(), yes(a.z_move.is_some_and(|z| z.starter)), yes(a.area_move),
             number(c.trainer_bonus, 1), optional(c.pokemon_bonus, 1), c.day_type.map_or("", type_name).into(),
             number(self.from.trainer, 4), number(self.to.trainer, 4), number(self.from.pokemon, 4), number(self.to.pokemon, 4), optional(self.expected_level(), 4),
@@ -405,7 +408,7 @@ impl Stretch {
 mod tests {
     use super::*;
     use crate::hunts::HuntMeter;
-    use crate::parser::{parse_page, Page, PageCard, PageDay};
+    use crate::parser::{parse_page, Page, PageCard, PageDay, PageSheet};
     use crate::planner::Planner;
     use std::collections::HashMap;
     use std::time::{Duration, Instant};
@@ -433,8 +436,11 @@ mod tests {
                 trainer: "nick_secreto".into(),
                 trainer_level: "564".into(),
                 trainer_xp: "10,00%".into(),
+                sheet: Some(PageSheet {
+                    id: "#77".into(), ivs: vec!["IV 27".into(); 6], refine: vec![("hp".into(), "·".into()), ("atk".into(), "+5".into())],
+                }),
                 card: Some(PageCard {
-                    name: "Trovão +5".into(), hint: "Blastoise".into(), level: "Nv 562".into(), types: vec!["ÁGUA".into()],
+                    id: "77".into(), name: "Trovão +5".into(), hint: "Blastoise".into(), level: "Nv 562".into(), types: vec!["ÁGUA".into()],
                     badges: "P2IV 162Q 1,600N 3,704".into(), xp: "1 / 2 xp".into(), hp: "30000 / 40000".into(), ..Default::default()
                 }),
                 day: Some(PageDay { kind: "POISON".into(), shield: true }),
@@ -458,7 +464,8 @@ mod tests {
                 "nick_secreto\nNv 564\nSESSÃO\nXP\n+348,3%\n1:00\nXP TREINADOR\n{}\n98.765/h\nLUCRO LÍQUIDO\n-{}\n1/h\nABATES\n{}\n700/h\n",
                 self.xp as u64, self.kills * 7, self.kills
             );
-            let t = parse_page(1, &self.page);
+            let mut t = parse_page(1, &self.page);
+            self.history.complete(&mut t.active, self.page.sheet.as_ref(), "");
             let day = game_day(AGORA);
             t.day_type.into_iter().for_each(|d| { self.history.learn_day_type(day, d); });
             let sample = self.meter.on_telemetry(&t, self.start + Duration::from_secs(self.secs as u64));
@@ -505,6 +512,7 @@ mod tests {
         assert_eq!((l["inicio"], l["fim"], l["segundos"], l["abates"]), ("0", "300", "300", "60"));
         assert_eq!((l["conta"], l["hunt"], l["hunt_nivel"], l["pokemon"]), ("2", "Larvitar", "290", "Blastoise"));
         assert_eq!((l["p"], l["iv"], l["q"], l["n_real"], l["refino"]), ("2", "162", "1,600", "3,704", "5"));
+        assert_eq!((l["iv_por_atributo"], l["refino_por_atributo"]), ("27 27 27 27 27 27", "0 5 0 0 0 0"));
         assert_eq!((l["tipo_do_dia"], l["shield_real"], l["bonus_xp_treinador"]), ("Veneno", "sim", "348,3"));
         assert_eq!((l["real_abates_h"], l["real_coins_h"], l["abates_lidos_em"]), ("720,0", "-5040", "sessao"));
         assert_eq!((l["sessao_do_jogo_abates_h"], l["sessao_do_jogo_xp_h"]), ("700", "98765"));

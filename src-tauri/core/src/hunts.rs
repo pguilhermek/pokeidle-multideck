@@ -4,8 +4,9 @@
 //! mostra não serve: a sessão não zera na troca, então ele mistura todas as hunts que passaram por ela.
 //! Com o quadro da sessão fechado, os abates saem do XP do treinador, que o jogo mostra sempre.
 //! O cálculo das hunts e a recomendação ficam em `planner`.
-use crate::forecast::{is_shielded, species, total_xp, xp_per_kill, Species, Type, WALK_SECS};
-use crate::parser::{ActivePokemon, Area, MeterReading, Place, SlotTelemetry, XpBonus};
+use crate::captures::split_when_caught;
+use crate::forecast::{is_shielded, species, total_xp, xp_per_kill, Species, Split, Type, WALK_SECS};
+use crate::parser::{ActivePokemon, Area, MeterReading, PageSheet, Place, SlotTelemetry, XpBonus};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::time::Instant;
@@ -71,6 +72,20 @@ pub struct Spot {
     pub(crate) hunt: String,
     pub(crate) level: u32,
     pub(crate) pokemon: String,
+    /// Número do Pokemon no jogo: dois da mesma espécie na mesma conta são diferentes. Vazio se o app não leu.
+    pub(crate) id: String,
+}
+
+impl Spot {
+    /// O mesmo Pokemon no mesmo lugar. O número dele pode faltar em uma leitura.
+    fn is(&self, other: &Spot) -> bool {
+        let same_id = self.id == other.id || self.id.is_empty() || other.id.is_empty();
+        self.pokemon == other.pokemon && same_id && self.is_place_of(other)
+    }
+
+    fn is_place_of(&self, other: &Spot) -> bool {
+        (&self.trainer, &self.hunt, self.level) == (&other.trainer, &other.hunt, other.level)
+    }
 }
 
 impl Situation {
@@ -134,6 +149,8 @@ pub struct Sample {
     pub(crate) pokemon_level: u32,
     /// Ficha do Pokemon no fim do trecho, de `build_of`.
     pub(crate) build: Option<String>,
+    /// IVs e refino de cada atributo, quando o app sabe.
+    pub(crate) split: Option<Split>,
     /// Níveis no começo e no fim do trecho.
     pub(crate) from: Levels,
     pub(crate) to: Levels,
@@ -151,8 +168,8 @@ struct Mark {
     came_back: bool,
 }
 
-/// O que faz a força do Pokemon, sem o nível: dois com a mesma ficha rendem o mesmo em qualquer conta.
-/// `None` quando o app não leu a espécie ou o cartão.
+/// O que o cartão mostra da força do Pokemon, sem o nível. `None` quando o app não leu a espécie ou o cartão.
+/// Dois com o mesmo cartão só rendem o mesmo se os IVs de cada atributo, em `Split`, também são iguais.
 pub(crate) fn build_of(active: &ActivePokemon) -> Option<String> {
     let ActivePokemon { card, z_move, area_move, refine, demoralized, .. } = active;
     species(&active.species).or_else(|| species(&active.name))?;
@@ -194,7 +211,7 @@ impl HuntMeter {
         };
         // Sem nenhum total na tela: se ele voltar logo, o que aumentou cobre o intervalo.
         let reading = reading?;
-        let spot = Spot { trainer: t.trainer.clone(), hunt, level, pokemon: t.active.name.clone() };
+        let spot = Spot { trainer: t.trainer.clone(), hunt, level, pokemon: t.active.name.clone(), id: t.active.id.clone() };
         let new_mark = Mark { spot, reading: reading.clone(), levels: Levels::read(t), at: now, seen: now, away_since: None, came_back: false };
         let Some(mark) = &mut self.mark else {
             self.mark = Some(new_mark);
@@ -208,8 +225,7 @@ impl HuntMeter {
             since(start)
         });
         // Depois de uma queda, quem volta a campo pode ser outro; o tempo perdido é de quem caiu.
-        let same_spot = mark.spot == new_mark.spot
-            || (mark.came_back && Spot { pokemon: mark.spot.pokemon.clone(), ..new_mark.spot.clone() } == mark.spot);
+        let same_spot = mark.spot.is(&new_mark.spot) || mark.came_back && mark.spot.is_place_of(&new_mark.spot);
         // Quem cai perde XP. Sem o quadro da sessão, a conta segue a partir do que sobrou.
         if same_spot && mark.came_back && mark.reading.coins.is_none() && reading.coins.is_none() && reading.xp < mark.reading.xp {
             (mark.reading, mark.seen) = (reading, now);
@@ -236,6 +252,7 @@ impl HuntMeter {
             mark.seen = now;
             return None;
         }
+        let is_same = mark.spot.is(&new_mark.spot);
         let sample = Sample {
             spot: mark.spot.clone(),
             xp_bonus: reading.xp_bonus,
@@ -245,7 +262,8 @@ impl HuntMeter {
             kills: reading.kills - old.kills,
             away: mark.came_back,
             pokemon_level: t.active.level,
-            build: build_of(&t.active).filter(|_| t.active.name == mark.spot.pokemon),
+            build: build_of(&t.active).filter(|_| is_same),
+            split: t.active.card.and_then(|c| c.split()).filter(|_| is_same),
             from: mark.levels,
             to: new_mark.levels,
         };
@@ -280,6 +298,9 @@ pub(crate) struct Record {
     pub pokemon: String,
     /// Ficha do Pokemon, de `build_of`. Vazia nas versões até a 0.1.7 e quando o app não leu o cartão.
     pub build: String,
+    /// Número do Pokemon no jogo, e os IVs e o refino de cada atributo dele. Novos na 0.1.8.
+    pub id: String,
+    pub split: Option<Split>,
     pub day: i64,
     pub secs: f64,
     /// XP sem os bônus, para comparar hunts feitas com boosts diferentes.
@@ -302,6 +323,11 @@ pub(crate) struct Record {
 }
 
 impl Record {
+    /// É do Pokemon com este nome e este número. Sem um dos números, vale o nome.
+    pub fn is_of(&self, pokemon: &str, id: &str) -> bool {
+        self.pokemon == pokemon && (self.id == id || self.id.is_empty() || id.is_empty())
+    }
+
     /// Só a última hora de caça, com o nível que o Pokemon tinha nela.
     pub fn lately(&self) -> Option<Record> {
         self.piece(self.hour_before(self.recent.len())..self.recent.len())
@@ -452,6 +478,8 @@ pub struct History {
     pub(crate) areas: BTreeMap<String, Area>,
     /// Tipagem de cada dia do jogo.
     pub(crate) day_types: BTreeMap<i64, Type>,
+    /// IVs e refino de cada atributo dos Pokemon que já estiveram em campo ou com a ficha aberta, pelo número.
+    pub(crate) splits: BTreeMap<String, Split>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -502,6 +530,26 @@ impl History {
         self.day_types.insert(day, day_type) != Some(day_type)
     }
 
+    /// Põe no Pokemon em campo os IVs e o refino de cada atributo, que o cartão não mostra. Eles vêm da ficha
+    /// dele, se a pessoa abriu uma vez, ou do histórico de capturas do jogo. Devolve se havia novidade.
+    pub fn complete(&mut self, active: &mut ActivePokemon, sheet: Option<&PageSheet>, captures: &str) -> bool {
+        let mut is_new = false;
+        if let Some((id, split)) = sheet.and_then(PageSheet::read) {
+            is_new = self.splits.insert(id, split) != Some(split);
+        }
+        let Some(card) = active.card.as_mut().filter(|_| !active.id.is_empty()) else { return is_new };
+        if !self.splits.contains_key(&active.id) {
+            if let Some(split) = split_when_caught(captures, &active.id) {
+                self.splits.insert(active.id.clone(), split);
+                is_new = true;
+            }
+        }
+        if let Some(split) = self.splits.get(&active.id) {
+            *card = card.with_split(split);
+        }
+        is_new
+    }
+
     pub fn known_areas(&self) -> usize {
         self.areas.len()
     }
@@ -527,7 +575,7 @@ impl History {
         // Outro cartão ou outros golpes: o que ele rendia antes não vale mais.
         let mut changed = false;
         if let Some(build) = &sample.build {
-            for r in self.records.iter_mut().filter(|r| r.trainer == spot.trainer && r.pokemon == spot.pokemon && r.build != *build) {
+            for r in self.records.iter_mut().filter(|r| r.trainer == spot.trainer && r.is_of(&spot.pokemon, &spot.id) && r.build != *build) {
                 if !r.build.is_empty() {
                     r.recent.clear();
                     changed = true;
@@ -536,11 +584,11 @@ impl History {
             }
         }
         let found = self.records.iter().position(|r| {
-            r.day == day && r.trainer == spot.trainer && r.hunt == spot.hunt && r.level == spot.level && r.pokemon == spot.pokemon
+            r.day == day && r.trainer == spot.trainer && r.hunt == spot.hunt && r.level == spot.level && r.is_of(&spot.pokemon, &spot.id)
         });
         let index = found.unwrap_or_else(|| {
             self.records.retain(|r| day - r.day < KEEP_DAYS);
-            let Spot { trainer, hunt, level, pokemon } = spot;
+            let Spot { trainer, hunt, level, pokemon, .. } = spot.clone();
             self.records.push(Record { trainer, hunt, level, pokemon, day, ..Record::default() });
             self.records.len() - 1
         });
@@ -548,6 +596,10 @@ impl History {
         if let Some(build) = &sample.build {
             record.build.clone_from(build);
         }
+        if !spot.id.is_empty() {
+            record.id.clone_from(&spot.id);
+        }
+        record.split = sample.split.or(record.split);
         record.secs += sample.secs;
         record.base_xp += sample.xp as f64 / (1.0 + xp_bonus / 100.0);
         record.kills += sample.kills;
@@ -805,12 +857,56 @@ mod tests {
         assert!(lido.summary("conta", DAY + KEEP_DAYS).is_empty());
 
         let sample = Sample {
-            spot: Spot { trainer: "conta".into(), hunt: "Nova".into(), level: 1, pokemon: String::new() },
-            xp_bonus: 0.0, secs: 1.0, xp: 1, coins: None, kills: 1, away: false, pokemon_level: 1, build: None,
+            spot: Spot { trainer: "conta".into(), hunt: "Nova".into(), level: 1, pokemon: String::new(), id: String::new() },
+            xp_bonus: 0.0, secs: 1.0, xp: 1, coins: None, kills: 1, away: false, pokemon_level: 1, build: None, split: None,
             from: Levels::default(), to: Levels::default(),
         };
         lido.add(sample, DAY + KEEP_DAYS);
         assert_eq!(lido.records.len(), 1, "o arquivo não cresce para sempre");
+    }
+
+    #[test]
+    fn os_ivs_de_cada_atributo_vem_da_captura_ou_da_ficha() {
+        use crate::forecast::Card;
+        let em_campo = |id: &str, iv, refine| ActivePokemon {
+            id: id.into(), card: Some(Card::new(3, 1.571, iv, false, false).with_marks(refine, false)), ..ActivePokemon::default()
+        };
+        let capturas = r#"[{"em":1,"id":41,"nome":"Eevee","level":80,"ivs":{"hp":20,"atk":26,"def":21,"spAtk":17,"spDef":22,"speed":21}},{"id":42}]"#;
+        let ivs = [20.0, 26.0, 21.0, 17.0, 22.0, 21.0];
+        let mut h = History::default();
+        let mut eevee = em_campo("41", 127.0, 0);
+        assert!(h.complete(&mut eevee, None, capturas));
+        assert_eq!(eevee.card.unwrap().split(), Some(Split { ivs, refine: [0.0; 6] }));
+
+        // O jogo só guarda as 100 últimas capturas, e o app lembra das que já usou, mesmo depois de fechar.
+        let mut h: History = serde_json::from_str(&serde_json::to_string(&h).unwrap()).unwrap();
+        let mut eevee = em_campo("41", 127.0, 0);
+        assert!(!h.complete(&mut eevee, None, "[]") && eevee.card.unwrap().split().is_some());
+
+        // Refinado, só a ficha diz onde. A de outro Pokemon não vale para este.
+        let ficha = |id: &str| PageSheet {
+            id: id.into(), ivs: ivs.map(|iv| format!("IV {iv}")).to_vec(),
+            refine: ["hp", "atk", "def", "spAtk", "spDef"].map(|s| (s.to_string(), if s == "atk" { "+3" } else { "·" }.to_string())).to_vec(),
+        };
+        let mut eevee = em_campo("41", 127.0, 3);
+        assert!(h.complete(&mut eevee, Some(&ficha("#40")), capturas));
+        assert_eq!(eevee.card.unwrap().split(), None);
+        assert!(h.complete(&mut eevee, Some(&ficha("#41")), capturas));
+        assert_eq!(eevee.card.unwrap().split(), Some(Split { ivs, refine: [0.0, 3.0, 0.0, 0.0, 0.0, 0.0] }));
+        assert!(!h.complete(&mut eevee, Some(&ficha("#41")), capturas), "nada de novo para salvar");
+
+        // Um capturado pode ter o mesmo cartão dos iniciais, com os IVs em outro lugar.
+        let gemeo = r#"[{"em":1,"id":44,"nome":"Blastoise","level":80,"ivs":{"hp":32,"atk":32,"def":32,"spAtk":32,"spDef":2,"speed":32}}]"#;
+        let mut igual_ao_inicial = em_campo("44", 162.0, 0);
+        igual_ao_inicial.card = Some(Card::new(2, 1.6, 162.0, false, false));
+        let mut h = History::default();
+        h.complete(&mut igual_ao_inicial, None, gemeo);
+        assert_eq!(igual_ao_inicial.card.unwrap().split().unwrap().ivs, [32.0, 32.0, 32.0, 32.0, 2.0, 32.0]);
+
+        // Ficha ainda carregando, ou Pokemon sem número: fica a média.
+        let mut outro = em_campo("", 127.0, 0);
+        assert!(!h.complete(&mut outro, Some(&PageSheet { id: "#43".into(), ..PageSheet::default() }), capturas));
+        assert_eq!(outro.card.unwrap().split(), None);
     }
 
     #[test]
@@ -913,9 +1009,9 @@ mod tests {
                 for i in 0..(ritmo / kills as f64) as u32 {
                     // Cada horda varia 6%, como nessas contas.
                     let secs = secs * if i % 2 == 0 { 0.94 } else { 1.06 };
-                    let spot = Spot { trainer: String::new(), hunt: String::new(), level: 500, pokemon: String::new() };
+                    let spot = Spot { trainer: String::new(), hunt: String::new(), level: 500, pokemon: String::new(), id: String::new() };
                     r.add_recent(&Sample {
-                        spot, xp_bonus: 0.0, secs, xp: 0, coins: None, kills, away: false, pokemon_level: 900, build: None,
+                        spot, xp_bonus: 0.0, secs, xp: 0, coins: None, kills, away: false, pokemon_level: 900, build: None, split: None,
                         from: Levels::default(), to: Levels::default(),
                     });
                     r.kills += kills;
