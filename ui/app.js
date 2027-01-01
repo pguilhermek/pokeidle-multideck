@@ -1,4 +1,25 @@
-const { invoke } = window.__TAURI__.core;
+const { invoke: invokeCommand } = window.__TAURI__.core;
+
+// Falhas da interface vão para o registro do aplicativo, que fica só neste computador.
+let lastReported;
+function reportError(place, error) {
+  if (error !== undefined && error === lastReported) return;
+  lastReported = error;
+  const message = error?.stack?.includes(error.message) ? error.stack : `${error?.message ?? error} ${error?.stack ?? ""}`;
+  invokeCommand("report_ui_error", { place, message }).catch(() => {});
+}
+window.addEventListener("error", (e) => reportError("script", e.error ?? e.message));
+window.addEventListener("unhandledrejection", (e) => reportError("promessa", e.reason));
+
+async function invoke(command, args) {
+  try {
+    return await invokeCommand(command, args);
+  } catch (e) {
+    reportError(command, e);
+    throw e;
+  }
+}
+
 const { listen } = window.__TAURI__.event;
 
 const state = {
@@ -711,16 +732,16 @@ function wireEvents() {
     renderHxh();
   });
 
-  $("btnSaveHxhLog").addEventListener("click", async () => {
-    const button = $("btnSaveHxhLog");
+  $("btnSaveLog").addEventListener("click", async () => {
+    const button = $("btnSaveLog");
     button.disabled = true;
     try {
-      const { path, rows } = await invoke("save_hxh_log");
-      $("hxhLogStatus").textContent = rows
+      const { path, rows } = await invoke("save_log");
+      $("logStatus").textContent = rows
         ? `Salvo com ${rows === 1 ? "1 linha" : `${fmtNumber(rows)} linhas`}: ${path}`
-        : "Ainda não há nada gravado. Deixe uma conta caçando por alguns minutos.";
+        : "Ainda não há nada gravado.";
     } catch (e) {
-      $("hxhLogStatus").textContent = String(e);
+      $("logStatus").textContent = String(e);
     }
     button.disabled = false;
   });

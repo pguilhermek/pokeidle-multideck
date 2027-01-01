@@ -129,9 +129,16 @@
       aberto: !$("drawerHxh").classList.contains("hidden"), explica: $("hxhInfo").innerText,
       conta1: $("drawerHxh").innerText,
     };
-    $("btnSaveHxhLog").click();
-    for (let i = 0; i < 40 && !$("hxhLogStatus").textContent; i++) await espera(250);
-    diario.registro = $("hxhLogStatus").textContent;
+    // Um erro da interface com um link secreto, um nick e um código junto.
+    setTimeout(() => { throw new Error('erro de teste em https://discord.com/api/webhooks/1/segredo para "treinador_teste" token=abc123'); });
+    await espera(300);
+    const salvaRegistro = async () => {
+      $("logStatus").textContent = "";
+      $("btnSaveLog").click();
+      for (let i = 0; i < 40 && !$("logStatus").textContent; i++) await espera(250);
+      return $("logStatus").textContent;
+    };
+    diario.registro = await salvaRegistro();
     state.focusedSlot = 3;
     renderAll();
     diario.hxh.conta3 = $("drawerHxh").innerText;
@@ -148,6 +155,7 @@
       await espera(1000);
     }
     await fase("depois_de_travar", 12000);
+    diario.registroFinal = await salvaRegistro();
   } catch (e) {
     diario.erros.push(String(e));
   }

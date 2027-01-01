@@ -307,7 +307,7 @@ fn yes(b: bool) -> String {
 }
 
 /// Nenhum texto da página pode criar outra coluna, outra linha ou uma fórmula na planilha.
-fn text(s: &str) -> String {
+pub(crate) fn text(s: &str) -> String {
     let clean: String = s.chars().filter(|c| !c.is_control() && !matches!(c, ';' | '"')).collect();
     clean.trim_start_matches(['=', '+', '-', '@', ' ']).to_string()
 }

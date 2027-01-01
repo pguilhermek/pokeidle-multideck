@@ -50,6 +50,8 @@ pub struct VoteTracker {
     closed_since: Option<i64>,
     /// O texto da janela não anda sozinho, então só conta quando muda.
     last_wait: String,
+    /// O jogo acabou de mostrar o voto liberado: para quando o app o esperava, e se o horário veio do jogo.
+    pub opened: Option<(i64, bool)>,
 }
 
 /// Lê "1d 3h", "5h 3m", "3m 20s" ou "20s". O jogo corta o resto, e a folga evita avisar cedo.
@@ -94,7 +96,7 @@ impl VoteTracker {
 
         if reading.open {
             self.closed_since = None;
-            self.record.opens_at = None;
+            self.opened = self.record.opens_at.take().map(|at| (at, self.record.exact));
             return self.announce(enabled, VoteNotice::Open);
         }
 
