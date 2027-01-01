@@ -1,13 +1,16 @@
 # Versões
 
-## Próxima versão
+## 0.1.6
 
+- **HxH agora tem um botão próprio**, 📈 HxH, e saiu do Painel. Ele mostra a conta em foco: qual hunt rende mais XP agora, as melhores da lista e a próxima troca.
+- **Diz o nível exato da próxima troca.** O app calcula em que nível do seu Pokemon outra hunt passa a render mais, em quanto tempo isso chega e quanto XP/h ela vai dar. Um aviso chega 10 minutos antes e outro na hora.
+- **Não precisa esperar nem deixar o XP/h na tela do jogo.** O HxH lê o cartão do Pokemon e calcula na hora. Os 3 primeiros abates já começam a confirmar o número.
+- **Previsto ao lado do real**, para você conferir, e um botão ℹ️ que abre a conta com os números da sua hunt. Cada conta corrige o próprio cálculo com o que ela rende de verdade.
+- **Só o XP/h decide.** Antes, as Coins escolhiam entre hunts com menos de 10% de diferença.
+- O Z-Move entra no cálculo, e um Pokemon com apelido é reconhecido pela espécie.
 - **Notificação de cada captura**, com a conta, o Pokemon, nível, P, IV, Q, N e se é shiny. Aparece mesmo com os avisos e os sons do jogo desligados, e some sozinha. A de shiny tem som e fica guardada na central de notificações.
 - **Alerta de queda**: o app avisa quando o seu Pokemon ou o time todo cai, com ou sem revive. Em um ciclo de revive, manda um resumo a cada 5 minutos, com as quedas e os revives gastos.
 - **Poções, Pokébolas e revives agora têm um liga e desliga cada um, e vêm desligados.** Quem usa esses alertas precisa ligá-los de novo em ⚙️ Configurações. As quantidades continuam salvas.
-
-## 0.1.6
-
 - **Medidor de RAM certo no Windows.** Ele contava várias vezes a memória que os processos do app dividem e mostrava mais do que o real. Agora soma só a memória de cada processo, como o Gerenciador de Tarefas.
 
 ## 0.1.5

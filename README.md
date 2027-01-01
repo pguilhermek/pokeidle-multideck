@@ -26,7 +26,7 @@ Inspirado em ferramentas que aparecem em lives de streamers.
 - **4 contas separadas.** Cada uma tem o próprio login, guardado separado dos outros. O jogo carregado é dividido entre elas, para gastar menos memória.
 - **5 formas de organizar a tela.** Uma conta, duas lado a lado, duas empilhadas, quatro em grade, ou uma grande com três ao lado.
 - **Painel único.** XP/h, lucro/h, abates/h, nível, hunt e suprimentos de todas as contas.
-- **HxH, a comparação de hunts.** Calcula na hora quanto cada hunt rende com o seu Pokemon e recomenda ficar, trocar ou testar outra. A hunt em que você está é medida de verdade, em 3 hordas.
+- **HxH (Hunt x Hunt).** Um botão que diz, para a conta em foco, qual hunt rende mais XP agora e em que nível do Pokemon vale trocar para a próxima. Calcula na hora, avisa quando a troca chega e mostra o previsto ao lado do real.
 - **Alertas** na área de trabalho e, se você quiser, no Discord.
 - **Stand-by automático.** Só as contas na tela são desenhadas. As outras continuam conectadas, gastando bem menos processador.
 - **Fica na bandeja.** Fechar no `X` esconde a janela, e as contas continuam.
@@ -183,34 +183,37 @@ Sim. A opção **Reduzir animações** vem ligada para deixar o jogo mais fluido
 <details>
 <summary><b>Como o app mede o rendimento de cada hunt?</b></summary>
 
-Com o **Modo Economia** ligado no jogo, ou com o painel **Sessão** aberto, o app soma o que XP, lucro e abates aumentam entre uma leitura e outra. O resultado aparece no **📊 Painel**, para a conta em foco.
+O app soma os abates e o XP que entram entre uma leitura e outra, pela barra de XP do treinador. O resultado aparece no botão **📈 HxH**, para a conta em foco. As Coins só são medidas com o **Modo Economia** ligado no jogo ou com o painel **Sessão** aberto.
 
 - Trocar de hunt ou de Pokemon começa outra medida. O número por hora que o jogo mostra não faz isso: ele mistura todas as hunts da sessão.
 - O XP/h é ajustado para o bônus de XP que você tem agora, então um boost não favorece uma hunt.
-- Se a equipe cai e volta do Centro em até 3 minutos, esse tempo conta como custo da hunt. O XP perdido na queda não entra, porque o jogo não o mostra no Modo Economia.
+- Se a equipe cai e volta do Centro em até 3 minutos, esse tempo conta como custo da hunt. O XP perdido na queda não entra.
 - O lucro é o do jogo: desconta bolas, poções e Revives, e não soma a venda dos capturados.
-- Com 3 hordas de 16 abates a medida já vale, e aparece com a margem de erro ao lado, perto de ±10%. A margem diminui a cada horda. Antes disso, a hunt aparece como **medindo**.
+- Com 3 abates o app já confere o cálculo, e pega só as diferenças grandes. Com 3 hordas de 16 abates a margem fica perto de ±7%, e diminui a cada horda.
 
 </details>
 
 <details>
 <summary><b>Como o HxH calcula e recomenda uma hunt?</b></summary>
 
-O app lê no cartão do Pokemon em campo o nível, o IV, a qualidade e a potência. Com isso ele sabe a força do Pokemon, simula a luta em cada hunt e mostra XP/h, Coins/h e abates/h como **calculado**, sem esperar nenhuma horda.
+**XP/h = abates por hora × XP de cada abate × seu bônus de XP.** O botão **ℹ️** do HxH mostra essa conta com os números da sua hunt.
+
+O app lê o cartão do Pokemon em campo: nível, IV, qualidade, potência e Z-Move. Com isso ele sabe a força do Pokemon e simula a luta em cada hunt, com a recarga dos golpes, a vantagem de tipo e o tempo de andar até o próximo selvagem. Não é preciso esperar nem um abate, nem deixar o XP/h na tela do jogo.
 
 As fórmulas são do próprio jogo. As de dano, atributos e tempo dos golpes estão na Poképédia. As de XP e Coins por abate estão em um [arquivo público do site](https://pokeidle.io/shared/sell-value.mjs). Só o tempo entre um selvagem e o próximo é estimado pelo app, com hunts medidas em contas de verdade.
 
-- Vence a de maior XP/h. Entre as que ficam a menos de 10% da primeira, vence a de mais Coins/h.
-- **Troque** aparece quando a outra hunt já foi medida hoje. **Teste**, quando ela só foi calculada ou medida em outro dia. Depois de 3 hordas lá, vale a medida.
-- Se a hunt medida rende bem diferente do que o cartão prevê, vale a força que a medida mostra. Isso acontece com um golpe ensinado por TM, que não aparece no cartão.
+- **Só o XP/h decide.** As Coins aparecem ao lado, mas não mudam a recomendação.
+- **Próxima troca.** O app refaz a conta para cada nível que o Pokemon vai subir. A troca é no nível em que outra hunt passa a render mais que a atual, ou quando o nível do treinador libera uma melhor.
+- **Teste** em vez de **Troque** significa que a diferença é pequena, e os primeiros abates confirmam.
+- **Cada conta corrige o próprio cálculo.** O que ela rende de verdade em uma hunt ajusta essa hunt e, em parte, as outras.
+- O golpe de área não entra no cálculo. A medida mostra quanto ele ajuda.
 - Hunts em que o seu Pokemon cairia o tempo todo ficam fora da lista.
-- Se o Pokemon tem apelido, o cartão não diz a espécie. Aí o app descobre a força pela hunt atual, depois de 3 hordas. Se ela for muito fácil, ele pede uma de nível mais alto.
-- A tipagem do dia entra na conta, porque dobra a força dos Pokemon daquele tipo. Abaixo do nível 1.160, o app supõe que o Shield do Novato está ativo e que só os seus ficam mais fortes. O app lê essa informação com o **Modo Economia** ligado. O dia do jogo vira às 18:00 de Brasília.
-- O aviso na área de trabalho e no Discord vem no máximo uma vez por dia para cada troca, e dá para desligar nas configurações.
+- A tipagem do dia entra na conta, porque dobra a força dos Pokemon daquele tipo. Ela muda às 18:00 de Brasília. As trocas previstas para depois disso supõem um dia comum, porque ninguém sabe a próxima tipagem.
+- Os avisos chegam 10 minutos antes e na hora da troca, no máximo uma vez por dia para cada hunt. Dá para desligar nas configurações.
 
 **Para conhecer as hunts, o app precisa ver o Mapa.** O nível de cada uma só aparece dentro do jogo. Abra o Mapa em modo **Lista**, uma vez em cada região, e espere uns 10 segundos em cada uma. Ele guarda os níveis para todas as contas, e só sugere hunts que o seu nível já libera.
 
-**O cálculo é uma estimativa**, com margem perto de ±10%. Em 7 hunts medidas em contas de verdade, ele errou 4% em média e 9% no pior caso. O gasto com poções segue quanto HP o seu Pokemon deve perder em cada hunt. O app avisa quando um golpe de lá pode tirar boa parte do HP, mas quem confirma é o teste.
+**O cálculo é uma estimativa**, com margem perto de ±8% em uma hunt onde a conta nunca foi. Em 7 hunts medidas em contas de verdade, ele errou 4% em média e 11% no pior caso. O gasto com poções segue quanto HP o seu Pokemon deve perder em cada hunt. O app avisa quando um golpe de lá pode tirar boa parte do HP, mas quem confirma é o teste.
 
 **O app nunca troca de hunt.** Quem troca é você, no jogo. Se for seguir a recomendação, desligue a Melhor hunt do jogo, para ela não desfazer a sua escolha.
 </details>

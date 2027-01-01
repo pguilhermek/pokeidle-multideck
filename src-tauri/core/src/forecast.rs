@@ -48,6 +48,7 @@ pub const POTENCY: [f64; 5] = [1.0, 1.05, 1.1, 1.25, 2.0];
 
 const STAB: f64 = 1.5;
 /// O dano varia de 85% a 100%.
+const LOWEST_ROLL: f64 = 0.85;
 const AVERAGE_ROLL: f64 = 0.925;
 /// IVs vão de 1 a 32 em cada um dos 6 atributos.
 const AVERAGE_IV: f64 = 16.0;
@@ -56,12 +57,12 @@ const MAX_IV: f64 = 32.0;
 const DAY_BOOST: f64 = 2.0;
 /// Segundos entre um selvagem e o próximo. O jogo usa o mesmo ritmo de hordas em todas as hunts. Com este
 /// valor, a conta feita só com o cartão chega mais perto das 7 hunts medidas em contas de verdade.
-const WALK_SECS: f64 = 3.1;
+pub const WALK_SECS: f64 = 3.1;
 const BASIC_POWER: f64 = 30.0;
 /// O selvagem espera pelo menos isto entre dois golpes, e cada um tira 1,8 vez o dano normal.
 const WILD_BETWEEN_MOVES_SECS: f64 = 1.4;
 const WILD_DAMAGE: f64 = 1.8;
-const SIMULATED_KILLS: usize = 120;
+const SIMULATED_KILLS: usize = 400;
 /// Quem precisa de mais golpes que isto para um abate não tem como caçar ali.
 const MAX_HITS: usize = 100;
 
@@ -73,14 +74,23 @@ pub fn type_from_label(label: &str) -> Option<Type> {
     TYPES.iter().position(|(code, name)| code.to_lowercase() == label || name.to_lowercase() == label)
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 struct Move {
     kind: Type,
     physical: bool,
     power: f64,
+    /// Tempo de recarga, em segundos.
+    recharge: f64,
 }
 
-#[derive(Debug, Clone)]
+impl Move {
+    fn new(kind: Type, physical: bool, power: f64) -> Self {
+        let recharge = if power <= 100.0 { 10.0 + (power.max(15.0) - 15.0) * 20.0 / 85.0 } else { 30.0 + (power - 100.0) * 30.0 / 500.0 };
+        Move { kind, physical, power, recharge }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct Species {
     types: Vec<Type>,
     hp: f64,
@@ -108,7 +118,7 @@ fn parse_species(line: &str) -> Option<(String, Species)> {
     let &[hp, atk, def, sp_atk, sp_def, speed] = stats.as_slice() else { return None };
     let moves = fields.next()?.split_whitespace().map(|m| {
         let bytes = m.as_bytes();
-        Some(Move { kind: letter(bytes[0])?, physical: bytes[1] == b'p', power: m[2..].parse().ok()? })
+        Some(Move::new(letter(bytes[0])?, bytes[1] == b'p', m[2..].parse().ok()?))
     });
     Some((name, Species { types, hp, atk, def, sp_atk, sp_def, speed, moves: moves.collect::<Option<Vec<_>>>()? }))
 }
@@ -126,9 +136,25 @@ pub fn unnamed(types: &[Type]) -> Option<Species> {
     if types.is_empty() {
         return None;
     }
-    let moves = types.iter().flat_map(|&kind| [40.0, 60.0, 80.0, 100.0, 120.0].map(|power| Move { kind, physical: true, power }));
+    let moves = types.iter().flat_map(|&kind| [40.0, 60.0, 80.0, 100.0, 120.0].map(|power| Move::new(kind, true, power)));
     let s = 90.0;
     Some(Species { types: types.to_vec(), hp: s, atk: s, def: s, sp_atk: s, sp_def: s, speed: s, moves: moves.collect() })
+}
+
+/// Golpe ensinado por Z-Move. O do inicial tem metade do poder.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct ZMove {
+    pub kind: Type,
+    pub starter: bool,
+}
+
+impl Species {
+    /// A pessoa escolhe se o golpe é físico ou especial, e o cartão não mostra: supõe a melhor escolha.
+    pub fn with_z_move(mut self, z: ZMove) -> Self {
+        let power = if z.starter { 1_400.0 } else { 2_800.0 };
+        self.moves.push(Move { kind: z.kind, physical: self.atk > self.sp_atk, power, recharge: 60.0 });
+        self
+    }
 }
 
 /// Selvagens de uma hunt e as condições em que se caça nela.
@@ -182,16 +208,13 @@ fn effectiveness(attack: Type, defender: &[Type]) -> f64 {
     }
 }
 
-/// Tempo de recarga de um golpe, em segundos.
-fn cooldown(power: f64) -> f64 {
-    if power <= 100.0 { 10.0 + (power.max(15.0) - 15.0) * 20.0 / 85.0 } else { 30.0 + (power - 100.0) * 30.0 / 500.0 }
-}
-
 /// O que o cartão do Pokemon mostra sobre a força dele.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct Card {
-    /// Quanto qualidade, potência, shiny e lendário multiplicam os atributos.
+    /// Quanto qualidade, potência, shiny e lendário multiplicam ataque e defesa.
     power: f64,
+    /// O mesmo para o HP, em que a qualidade pesa mais.
+    hp_power: f64,
     /// IV médio por atributo.
     iv: f64,
 }
@@ -200,50 +223,71 @@ impl Card {
     /// `potency` vai de 1 a 5 e `total_iv` soma os 6 atributos.
     pub fn new(potency: usize, quality: f64, total_iv: f64, shiny: bool, legendary: bool) -> Self {
         let potency = POTENCY[potency.clamp(1, 5) - 1];
-        let rarity = if shiny { 3.0 } else { 1.0 } * if legendary { 4.0 } else { 1.0 };
-        Card { power: quality.powf(0.8) * potency * rarity, iv: (total_iv / 6.0).min(MAX_IV) }
+        let birth = potency * if shiny { 3.0 } else { 1.0 } * if legendary { 4.0 } else { 1.0 };
+        Card { power: quality.powf(0.8) * birth, hp_power: quality.powf(0.95) * birth, iv: (total_iv / 6.0).min(MAX_IV) }
     }
 }
 
 /// O Pokemon da pessoa.
-pub struct Fighter<'a> {
-    me: &'a Species,
+#[derive(Debug, Clone, PartialEq)]
+pub struct Fighter {
+    me: Species,
     level: f64,
     card: Card,
     /// Ritmo medido dividido pelo simulado: diferente de 1 só quando a medida passa do que a simulação alcança.
     scale: f64,
 }
 
-impl<'a> Fighter<'a> {
-    pub fn from_card(me: &'a Species, level: u32, card: Card) -> Self {
-        Fighter { me, level: f64::from(level), card, scale: 1.0 }
+impl Fighter {
+    pub fn from_card(me: Species, level: f64, card: Card) -> Self {
+        Fighter { me, level, card, scale: 1.0 }
     }
 
     /// Descobre a força pelo ritmo em uma hunt já medida.
-    pub fn from_measure(me: &'a Species, level: u32, ground: &Ground, kills_h: f64) -> Option<Self> {
-        let with = |power: f64| Self::from_card(me, level, Card { power, iv: AVERAGE_IV });
+    pub fn from_measure(me: Species, level: f64, ground: &Ground, kills_h: f64) -> Option<Self> {
+        let with = |power: f64| Self::from_card(me.clone(), level, Card { power, hp_power: power, iv: AVERAGE_IV });
         let (mut low, mut high) = (1e-3_f64, 1e6_f64);
-        for _ in 0..50 {
+        for _ in 0..30 {
             let middle = (low * high).sqrt();
             if with(middle).kills_per_hour(ground) < kills_h { low = middle } else { high = middle }
         }
         let found = with(high);
         let simulated = found.kills_per_hour(ground);
-        (level > 0 && simulated > 0.0 && kills_h > 0.0).then(|| Fighter { scale: kills_h / simulated, ..found })
+        (level > 0.0 && simulated > 0.0 && kills_h > 0.0).then(|| Fighter { scale: kills_h / simulated, ..found })
+    }
+
+    pub fn is_same_species(&self, me: &Species) -> bool {
+        self.me == *me
+    }
+
+    /// O mesmo Pokemon em outro nível.
+    pub fn at_level(&self, level: f64) -> Self {
+        Fighter { level, ..self.clone() }
+    }
+
+    /// A tipagem do dia muda a luta em uma hunt só se vale para este Pokemon ou para os selvagens de lá.
+    pub fn is_changed_by(&self, day_type: Type, ground: &Ground) -> bool {
+        self.me.types.contains(&day_type) || !ground.shielded && ground.wild.iter().any(|w| w.types.contains(&day_type))
+    }
+
+    /// Atributo sem a qualidade e a potência, que no HP pesam de outro jeito.
+    fn base_stat(&self, base: f64, day_type: Option<Type>) -> f64 {
+        (base + 2.0 * self.card.iv) * self.level / 100.0 * day_boost(&self.me, day_type)
     }
 
     fn stat(&self, base: f64, day_type: Option<Type>) -> f64 {
-        (base + 2.0 * self.card.iv) * self.level / 100.0 * self.card.power * day_boost(self.me, day_type)
+        self.base_stat(base, day_type) * self.card.power
     }
 
     /// Simula a luta. O Pokemon usa sempre o golpe pronto que tira mais HP, como no jogo.
     pub fn kills_per_hour(&self, ground: &Ground) -> f64 {
         struct Target {
             hp: f64,
-            hits: Vec<f64>,
+            /// Golpes que funcionam nele, do que tira mais HP para o que tira menos: qual e quanto.
+            hits: Vec<(usize, f64)>,
             basic: f64,
         }
-        let me = self.me;
+        let me = &self.me;
         let (atk, sp_atk) = (self.stat(me.atk, ground.day_type), self.stat(me.sp_atk, ground.day_type));
         let targets: Vec<Target> = ground.wild.iter().map(|w| {
             let boost = ground.wild_boost(w);
@@ -251,9 +295,12 @@ impl<'a> Fighter<'a> {
                 let ratio = if physical { atk / stat(w.def, ground.level) } else { sp_atk / stat(w.sp_def, ground.level) };
                 damage(self.level, power, ratio / boost, kind, me, w)
             };
+            let mut hits: Vec<(usize, f64)> = me.moves.iter().map(|m| hit(m.kind, m.physical, m.power)).enumerate().collect();
+            hits.retain(|h| h.1 > 0.0);
+            hits.sort_by(|a, b| b.1.total_cmp(&a.1));
             Target {
                 hp: 5.0 * (stat(w.hp, ground.level) * 12.0).round().max(24.0) * boost,
-                hits: me.moves.iter().map(|m| hit(m.kind, m.physical, m.power)).collect(),
+                hits,
                 basic: me.types.iter().map(|&t| hit(t, true, BASIC_POWER)).find(|d| *d > 0.0).unwrap_or(0.0),
             }
         }).collect();
@@ -269,6 +316,8 @@ impl<'a> Fighter<'a> {
 
         let mut ready = vec![0.0_f64; me.moves.len()];
         let (mut now, mut next_action, mut basic_ready) = (0.0_f64, 0.0_f64, 0.0_f64);
+        // Sorteio do dano que não muda de uma conta para outra, para o resultado crescer liso com o nível.
+        let mut dice = 0.5_f64;
         for kill in 0..SIMULATED_KILLS {
             let target = &targets[kill % targets.len()];
             now = (now + WALK_SECS).max(next_action);
@@ -277,15 +326,14 @@ impl<'a> Fighter<'a> {
                 if hits > MAX_HITS {
                     return 0.0;
                 }
-                let strongest = (0..ready.len())
-                    .filter(|&i| ready[i] <= now && target.hits[i] > 0.0)
-                    .max_by(|&a, &b| target.hits[a].total_cmp(&target.hits[b]));
-                if let Some(i) = strongest {
-                    hp -= target.hits[i];
-                    ready[i] = now + cooldown(me.moves[i].power) * recharge;
+                dice = (dice + 0.618_033_988_749_895).fract();
+                let roll = (LOWEST_ROLL + (1.0 - LOWEST_ROLL) * dice) / AVERAGE_ROLL;
+                if let Some(&(i, damage)) = target.hits.iter().find(|h| ready[h.0] <= now) {
+                    hp -= damage * roll;
+                    ready[i] = now + me.moves[i].recharge * recharge;
                     next_action = now + between_moves;
                 } else if basic_ready <= now {
-                    hp -= target.basic;
+                    hp -= target.basic * roll;
                     basic_ready = now + basic_secs;
                     next_action = now + between_moves;
                 } else {
@@ -302,8 +350,8 @@ impl<'a> Fighter<'a> {
 
     /// O quanto ele apanha em uma hunt em que faz `kills_h` abates por hora.
     pub fn toll(&self, ground: &Ground, kills_h: f64) -> Toll {
-        let me = self.me;
-        let hp = 12.0 * self.stat(me.hp, ground.day_type);
+        let me = &self.me;
+        let hp = 12.0 * self.base_stat(me.hp, ground.day_type) * self.card.hp_power;
         // Andando até o próximo selvagem ele não apanha.
         let hits = (3600.0 / kills_h - WALK_SECS).max(0.0) / WILD_BETWEEN_MOVES_SECS;
         let mut toll = Toll::default();
@@ -353,6 +401,11 @@ fn damage(level: f64, power: f64, atk_by_def: f64, kind: Type, attacker: &Specie
 pub fn xp_per_kill(level: u32) -> f64 {
     let n = f64::from(level);
     if level <= 150 { (0.6 * n * n).floor() + 8.0 } else { (13_500.0 * (n / 150.0).powf(1.25)).round() }
+}
+
+/// XP que um Pokemon ou treinador soma até chegar a um nível.
+pub fn total_xp(level: f64) -> f64 {
+    (50.0 / 3.0 * (level.powi(3) - 6.0 * level.powi(2) + 17.0 * level - 12.0)).max(0.0)
 }
 
 /// Coins por abate, em média: o que cai direto e o que se vende dos drops.
@@ -409,8 +462,8 @@ mod tests {
         ("Charizard", 84, "Parasect", 50, 823.0),
     ];
 
-    fn do_cartao(me: &str, level: u32) -> Fighter<'static> {
-        Fighter::from_card(species(me).unwrap(), level, Card::new(2, 1.6, 162.0, false, false))
+    fn do_cartao(me: &str, level: u32) -> Fighter {
+        Fighter::from_card(species(me).unwrap().clone(), f64::from(level), Card::new(2, 1.6, 162.0, false, false))
     }
 
     #[test]
@@ -451,7 +504,7 @@ mod tests {
     fn shiny_e_lendario_sao_mais_fortes() {
         let larvitar = ground("Larvitar", 290);
         let ritmo = |shiny, legendary| {
-            Fighter::from_card(species("Gengar").unwrap(), 200, Card::new(1, 1.0, 96.0, shiny, legendary)).kills_per_hour(&larvitar)
+            Fighter::from_card(species("Gengar").unwrap().clone(), 200.0, Card::new(1, 1.0, 96.0, shiny, legendary)).kills_per_hour(&larvitar)
         };
         assert!(ritmo(false, false) < ritmo(true, false) && ritmo(true, false) < ritmo(false, true));
     }
@@ -461,7 +514,7 @@ mod tests {
         // Para o mesmo Pokemon, a Melhor hunt do jogo previu 1058 abates/h em Ancient Pupitar Nv 150 e
         // 761 em Larvitar Nv 290.
         for nome in ["Tyranitar", "Charizard", "Gengar", "Dragonite", "Blastoise", "Machamp"] {
-            let f = Fighter::from_measure(species(nome).unwrap(), 350, &ground("Ancient Pupitar", 150), 1058.0).unwrap();
+            let f = Fighter::from_measure(species(nome).unwrap().clone(), 350.0, &ground("Ancient Pupitar", 150), 1058.0).unwrap();
             let k = f.kills_per_hour(&ground("Larvitar", 290));
             assert!((0.8..1.1).contains(&(k / 761.0)), "{nome}: {k:.0}");
         }
@@ -471,7 +524,7 @@ mod tests {
     fn a_hunt_de_origem_volta_ao_ritmo_medido() {
         let larvitar = ground("Larvitar", 290);
         for medido in [120.0, 506.0, 1_100.0, 2_000.0] {
-            let f = Fighter::from_measure(species("Tyranitar").unwrap(), 350, &larvitar, medido).unwrap();
+            let f = Fighter::from_measure(species("Tyranitar").unwrap().clone(), 350.0, &larvitar, medido).unwrap();
             let volta = f.kills_per_hour(&larvitar);
             assert!((volta / medido - 1.0).abs() < 0.02, "{medido} virou {volta}");
         }
@@ -481,21 +534,52 @@ mod tests {
     fn selvagem_do_tipo_do_dia_demora_mais() {
         const PEDRA: Type = 12;
         let larvitar = ground("Larvitar", 290);
-        let f = Fighter::from_measure(species("Blastoise").unwrap(), 350, &larvitar, 400.0).unwrap();
+        let f = Fighter::from_measure(species("Blastoise").unwrap().clone(), 350.0, &larvitar, 400.0).unwrap();
         let no_dia = Ground { day_type: Some(PEDRA), ..ground("Larvitar", 290) };
         assert!(f.kills_per_hour(&no_dia) < 0.6 * 400.0);
         assert!(f.toll(&no_dia, 400.0).worst_hit > 1.9 * f.toll(&larvitar, 400.0).worst_hit);
         // Com o Shield do Novato, o selvagem fica normal, mas o Pokemon da pessoa segue 2x.
         let protegido = Ground { shielded: true, ..no_dia };
         assert!((f.kills_per_hour(&protegido) / 400.0 - 1.0).abs() < 0.02);
-        let f = Fighter::from_measure(species("Tyranitar").unwrap(), 350, &larvitar, 400.0).unwrap();
+        let f = Fighter::from_measure(species("Tyranitar").unwrap().clone(), 350.0, &larvitar, 400.0).unwrap();
         assert!(f.kills_per_hour(&protegido) > 1.3 * 400.0);
     }
 
     #[test]
     fn golpes_sem_efeito_nao_matam() {
         let normal = unnamed(&[0]).unwrap();
-        assert!(Fighter::from_measure(&normal, 350, &ground("Gengar", 100), 300.0).is_none());
+        assert!(Fighter::from_measure(normal, 350.0, &ground("Gengar", 100), 300.0).is_none());
         assert!(unnamed(&[]).is_none());
+    }
+
+    #[test]
+    fn mais_nivel_nunca_rende_bem_menos() {
+        // O caminho entre hunts compara níveis vizinhos: um tropeço da simulação viraria uma troca falsa.
+        for (me, hunt, hunt_level) in [("Charizard", "Forretress", 440), ("Charizard", "Spinarak", 230), ("Blastoise", "Larvitar", 290)] {
+            let g = ground(hunt, hunt_level);
+            let ritmos: Vec<f64> = (0..12).map(|i| do_cartao(me, 300).at_level(300.0 * 1.04_f64.powi(i)).kills_per_hour(&g)).collect();
+            assert!(ritmos.windows(2).all(|w| w[1] > 0.97 * w[0]), "{me} em {hunt}: {ritmos:?}");
+            assert!(ritmos[11] > 1.2 * ritmos[0]);
+        }
+    }
+
+    #[test]
+    fn z_move_acelera_e_o_do_inicial_menos() {
+        let g = ground("Delibird", 440);
+        let card = Card::new(2, 1.6, 162.0, false, false);
+        let ritmo = |z: Option<bool>| {
+            let me = species("Charizard").unwrap().clone();
+            let me = match z { Some(starter) => me.with_z_move(ZMove { kind: 1, starter }), None => me };
+            Fighter::from_card(me, 250.0, card).kills_per_hour(&g)
+        };
+        assert!(ritmo(None) < ritmo(Some(true)) && ritmo(Some(true)) < ritmo(Some(false)));
+    }
+
+    #[test]
+    fn xp_de_cada_nivel_segue_a_tabela_do_jogo() {
+        // Do nível 2 para o 3 são 100 de XP; do 8 para o 9, 2.200.
+        assert_eq!((total_xp(3.0) - total_xp(2.0)).round(), 100.0);
+        assert_eq!((total_xp(9.0) - total_xp(8.0)).round(), 2_200.0);
+        assert_eq!(total_xp(1.0), 0.0);
     }
 }

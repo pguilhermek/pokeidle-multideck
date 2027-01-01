@@ -5,6 +5,7 @@ pub mod faints;
 pub mod forecast;
 pub mod hunts;
 pub mod parser;
+pub mod planner;
 pub mod popup;
 pub mod watchdog;
 pub mod process;

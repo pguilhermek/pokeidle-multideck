@@ -10,8 +10,9 @@ use config::{load_config, load_hunts, load_session, load_votes, needs_new_logins
     AppConfig, LayoutRequest, Session};
 use pokeidle_core::captures::{notices, CaptureTracker};
 use pokeidle_core::faints::FaintTracker;
-use pokeidle_core::hunts::{game_day, History, HuntMeter, HuntSummary, Outlook};
-use pokeidle_core::parser::{parse_hud_snapshot, read_hunt_list, Area, SlotTelemetry};
+use pokeidle_core::hunts::{game_day, History, HuntMeter, HuntSummary, Situation};
+use pokeidle_core::parser::{parse_page, read_hunt_list, Area, Page, SlotTelemetry};
+use pokeidle_core::planner::{Outlook, Planner};
 use pokeidle_core::vote::{VoteNotice, VoteReading, VoteTracker};
 use pokeidle_core::watchdog::{Decision, WatchdogSettings, WatchdogSlot};
 use serde::{Deserialize, Serialize};
@@ -32,6 +33,8 @@ const DRAWER_W: f64 = 360.0;
 const LIVES_CHROME_H: f64 = 68.0;
 const GAP: f64 = 2.0;
 const SAVE_HUNTS_EVERY: Duration = Duration::from_secs(30);
+/// As contas do HxH se repetem neste intervalo, ou antes se a conta mudar de nível, de hunt ou de Pokemon.
+const PLAN_EVERY: Duration = Duration::from_secs(30);
 
 struct SharedState {
     config: Mutex<AppConfig>,
@@ -39,6 +42,10 @@ struct SharedState {
     active_slots: Mutex<[bool; 4]>,
     watchdog: Mutex<[WatchdogSlot; 4]>,
     hunts: Mutex<HuntTracker>,
+    /// Separado de `hunts` porque a primeira conta de cada Pokemon demora cerca de 1 segundo.
+    planners: [Mutex<Plan>; 4],
+    /// Última recomendação de cada conta.
+    outlooks: Mutex<[Option<Outlook>; 4]>,
     votes: Mutex<[VoteTracker; 4]>,
     captures: Mutex<[CaptureTracker; 4]>,
     faints: Mutex<[FaintTracker; 4]>,
@@ -58,6 +65,13 @@ struct HuntTracker {
     meters: [HuntMeter; 4],
     history: History,
     unsaved: bool,
+}
+
+/// O que é preciso para refazer as contas do HxH de uma conta.
+#[derive(Default)]
+struct Plan {
+    planner: Planner,
+    made_at: Option<(Instant, Situation)>,
 }
 
 #[derive(Serialize)]
@@ -87,9 +101,8 @@ fn open_account(app: &AppHandle) -> Option<Webview> {
 
 #[derive(Deserialize)]
 struct RawDomSnapshot {
-    title: String,
-    body: String,
-    map: String,
+    #[serde(flatten)]
+    page: Page,
     nick: String,
     /// Histórico de capturas, como o jogo o gravou.
     captures: String,
@@ -105,11 +118,11 @@ fn read_slot_snapshot(app: AppHandle, state: Arc<SharedState>, slot_id: u8) {
     };
     platform::read_page_text(&wv, move |json| {
         if let Ok(snap) = serde_json::from_str::<RawDomSnapshot>(&json) {
-            let telemetry = parse_hud_snapshot(slot_id, &snap.title, &snap.body);
+            let telemetry = parse_page(slot_id, &snap.page);
             check_vote(&app, &state, &telemetry, snap.vote.as_ref());
             check_captures(&state, slot_id, &snap);
             check_faints(&app, &state, slot_id, &snap);
-            process_telemetry(&app, &state, telemetry, read_hunt_list(&snap.map));
+            process_telemetry(&app, &state, telemetry, read_hunt_list(&snap.page.map));
         }
     });
 }
@@ -178,27 +191,23 @@ fn today() -> i64 {
 
 fn process_telemetry(app: &AppHandle, state: &Arc<SharedState>, t: SlotTelemetry, areas: Vec<Area>) {
     let cfg = state.config.lock().unwrap().clone();
-    let better_hunt = {
+    {
         let mut guard = state.hunts.lock().unwrap();
         let HuntTracker { meters, history, unsaved } = &mut *guard;
-        let meter = &mut meters[(t.slot_id - 1) as usize];
         *unsaved |= history.learn_areas(areas);
         if let Some(day_type) = t.day_type {
             *unsaved |= history.learn_day_type(today(), day_type);
         }
-        meter.on_telemetry(&t, Instant::now()).and_then(|sample| {
+        if let Some(sample) = meters[(t.slot_id - 1) as usize].on_telemetry(&t, Instant::now()) {
             history.add(sample, today());
             *unsaved = true;
-            if cfg.alert_better_hunt { meter.new_warning(history, today()) } else { None }
-        })
-    };
+        }
+    }
     let _ = app.emit_to("shell", "slot-telemetry", &t);
 
     let name = slot_name(&cfg, t.slot_id, &t.trainer);
-    if let Some(advice) = better_hunt {
-        let msg = format!("Slot {} ({name}): {}. {}", t.slot_id, advice.title, advice.reason);
-        emit_alert(app, &cfg, t.slot_id, "info", &format!("📈 Outra hunt rende mais ({name})"), &msg);
-    }
+    let (app_bg, state_bg, slot_id, slot) = (app.clone(), state.clone(), t.slot_id, name.clone());
+    std::thread::spawn(move || plan_hunts(&app_bg, &state_bg, slot_id, &slot));
     let decision = state.watchdog.lock().unwrap()[(t.slot_id - 1) as usize].on_telemetry(
         &t,
         &name,
@@ -206,6 +215,31 @@ fn process_telemetry(app: &AppHandle, state: &Arc<SharedState>, t: SlotTelemetry
         Instant::now(),
     );
     apply_decision(app, &cfg, t.slot_id, decision);
+}
+
+/// Refaz as contas do HxH de uma conta, fora da leitura da página, e avisa se a hora da troca chegou.
+fn plan_hunts(app: &AppHandle, state: &Arc<SharedState>, slot_id: u8, name: &str) {
+    let slot = (slot_id - 1) as usize;
+    // A leitura anterior ainda está nas contas: a próxima tenta de novo.
+    let Ok(mut plan) = state.planners[slot].try_lock() else { return };
+    let (history, situation) = {
+        let hunts = state.hunts.lock().unwrap();
+        let Some(situation) = hunts.meters[slot].situation() else { return };
+        let recent = plan.made_at.as_ref().is_some_and(|(at, old)| at.elapsed() < PLAN_EVERY && old.is_like(situation));
+        if recent {
+            return;
+        }
+        (hunts.history.clone(), situation.clone())
+    };
+    let now = chrono::Utc::now().timestamp();
+    let outlook = plan.planner.outlook(&history, &situation, now);
+    let cfg = state.config.lock().unwrap().clone();
+    if let Some(notice) = cfg.alert_better_hunt.then(|| plan.planner.notice(&outlook, now)).flatten() {
+        emit_alert(app, &cfg, slot_id, "info", &format!("{} ({name})", notice.title), &format!("Slot {slot_id} ({name}): {}", notice.text));
+    }
+    plan.made_at = Some((Instant::now(), situation));
+    state.outlooks.lock().unwrap()[slot] = Some(outlook);
+    let _ = app.emit_to("shell", "hunts-updated", slot_id);
 }
 
 /// Uma página travada não obedece a um recarregar comum. Encerra o processo dela e recarrega também
@@ -389,7 +423,7 @@ fn apply_layout_internal(app: &AppHandle, req: &LayoutRequest) {
     }
 
     let drawer_w = match req.drawer.as_str() {
-        "dashboard" | "lives" => DRAWER_W,
+        "dashboard" | "hxh" | "lives" => DRAWER_W,
         "wiki" => wiki::DRAWER_W,
         _ => 0.0,
     };
@@ -508,11 +542,11 @@ fn save_config(app: AppHandle, state: State<'_, Arc<SharedState>>, config: AppCo
 
 #[tauri::command]
 fn get_hunts(state: State<'_, Arc<SharedState>>, slot_id: u8, trainer: String) -> HuntReport {
-    let HuntTracker { meters, history, .. } = &*state.hunts.lock().unwrap();
-    let meter = meters.get((slot_id as usize).wrapping_sub(1));
+    let outlook = state.outlooks.lock().unwrap().get((slot_id as usize).wrapping_sub(1)).cloned().flatten();
+    let history = &state.hunts.lock().unwrap().history;
     HuntReport {
         hunts: history.summary(&trainer, today()),
-        outlook: meter.and_then(|m| m.outlook(history, today())),
+        outlook,
         known: history.known_areas(),
     }
 }
@@ -598,6 +632,8 @@ async fn start_slot(
     }
     state.watchdog.lock().unwrap()[(slot_id - 1) as usize] = watchdog;
     state.hunts.lock().unwrap().meters[(slot_id - 1) as usize] = HuntMeter::default();
+    *state.planners[(slot_id - 1) as usize].lock().unwrap() = Plan::default();
+    state.outlooks.lock().unwrap()[(slot_id - 1) as usize] = None;
     {
         let vote = &mut state.votes.lock().unwrap()[(slot_id - 1) as usize];
         *vote = VoteTracker::new(vote.record.clone());
@@ -759,6 +795,8 @@ pub fn run() {
             WatchdogSlot::default(),
         ]),
         hunts: Mutex::new(HuntTracker { meters: Default::default(), history: load_hunts(), unsaved: false }),
+        planners: Default::default(),
+        outlooks: Default::default(),
         votes: Mutex::new(load_votes().map(VoteTracker::new)),
         captures: Mutex::default(),
         faints: Mutex::default(),

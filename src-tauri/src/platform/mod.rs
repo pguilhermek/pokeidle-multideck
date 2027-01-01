@@ -43,7 +43,8 @@ pub enum InstallOutcome {
 /// jogo grava, que existe mesmo com os avisos dele desligados.
 ///
 /// A lista do Mapa vai à parte porque fica no fim da página, depois do chat. O voto disponível é
-/// só uma marca no botão, sem texto.
+/// só uma marca no botão, sem texto. O cartão do Pokemon, a hunt, os bônus e a tipagem do dia vêm das
+/// peças que o jogo mantém prontas, para o HxH funcionar com qualquer janela aberta no jogo.
 const PAGE_TEXT_SCRIPT: &str = r##"(() => {
     const text = document.body ? document.body.innerText || "" : "";
     const vote = document.querySelector("#app:not(.hidden) #btn-votar");
@@ -60,6 +61,10 @@ const PAGE_TEXT_SCRIPT: &str = r##"(() => {
     let captures = "";
     try { captures = localStorage.getItem("capturas-hist:" + nick.toLowerCase()) || ""; } catch {}
     const map = text.search(/^pokemon\s+nível\s+tipo$/im);
+    const read = (selector, root = document) => root?.querySelector(selector)?.textContent?.trim() || "";
+    const card = document.querySelector("#ativo-card:not(.vazio)");
+    const name = [...(card?.querySelector(".ativo-nome")?.childNodes || [])].filter((n) => !n.classList?.contains("ativo-nv"));
+    const day = document.querySelector("#cena-dia-tipo:not(.hidden)");
     return JSON.stringify({
         title: document.title || "",
         body: text.slice(0, 6000),
@@ -71,6 +76,23 @@ const PAGE_TEXT_SCRIPT: &str = r##"(() => {
             open: vote.classList.contains("tem-voto"),
             wait: document.querySelector("#vt-corpo .vt-estado.esperando")?.textContent || ""
         },
-        map: map < 0 ? "" : text.slice(map, map + 30000)
+        map: map < 0 ? "" : text.slice(map, map + 30000),
+        trainer: read("#tr-nick"),
+        trainer_level: read("#tr-level"),
+        trainer_xp: read("#tr-xp-txt"),
+        place: read("#hud-hunt"),
+        bonus: read("[data-bxp-host] .bxp-total"),
+        day: day && { kind: day.dataset.tipo || "", shield: !!day.querySelector(".dia-escudo-selo") },
+        card: card && {
+            name: name.map((n) => n.textContent).join(""),
+            hint: card.title.split("\n")[0],
+            level: read(".pl-lv", card),
+            types: [...card.querySelectorAll(".ativo-sub .tipo")].map((t) => t.textContent),
+            badges: read(".pk-selos", card),
+            xp: read(".barra.xp span", card),
+            z_move: read(".ativo-sub .tm-selo:not(.aoe)", card),
+            area_move: !!card.querySelector(".ativo-sub .tm-selo.aoe"),
+            starter_z: !!document.querySelector('#golpes-lista [data-golpe^="TM "]')
+        }
     });
 })()"##;

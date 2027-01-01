@@ -65,6 +65,10 @@
       await espera(1000);
       diario.cedo = await invoke("get_hunts", { slotId: 1, trainer: "treinador_teste" });
     }
+    for (let i = 0; i < 40 && !(diario.semSessao?.outlook?.check?.kills >= 3); i++) {
+      await espera(1000);
+      diario.semSessao = await invoke("get_hunts", { slotId: 2, trainer: "treinador_dois" });
+    }
     await mostra("1x1", 3);
     await fase("so_conta_3");
     await mostra("2x2", 1);
@@ -118,13 +122,19 @@
     await passo("fechar a wiki", syncLayoutToBackend());
     await espera(500);
     diario.wikiFechada = !(await telaDaWiki());
-    diario.huntsNaTela = $("huntsList").innerText;
+    $("btnHxh").click();
+    $("btnHxhInfo").click();
+    await espera(300);
+    diario.hxh = {
+      aberto: !$("drawerHxh").classList.contains("hidden"), explica: $("hxhInfo").innerText,
+      conta1: $("drawerHxh").innerText,
+    };
     state.focusedSlot = 3;
     renderAll();
-    diario.conselhoNaTela = $("huntsList").innerText;
+    diario.hxh.conta3 = $("drawerHxh").innerText;
     // De volta à conta 1: a próxima leitura salva a conta em foco, e o run.py confere isso ao reabrir.
     state.focusedSlot = 1;
-    renderAll();
+    $("btnCloseHxh").click();
     // A conta 3 trava de vez. O vigia espera 60 s antes de agir, e todas precisam voltar.
     const recarregou = () => state.events.some((e) => e.message.includes("não respondia"));
     for (let i = 0; i < 100 && !recarregou(); i++) {

@@ -227,14 +227,16 @@ def roda():
         "minimize_to_tray": True, "poll_seconds": 5, "start_muted": True, "desktop_notifications": True,
         "discord_webhook_url": WEBHOOK, "nicknames": ["Principal", "", "", ""],
     }), "utf-8")
-    # A conta 3 já mediu duas hunts hoje, com 100 hordas em cada uma. O dia seguinte também entra
-    # porque o dia do jogo pode virar no meio do teste.
+    # A conta 3 já caçou 5 horas em cada uma de duas hunts hoje. O dia seguinte também entra porque o
+    # dia do jogo pode virar no meio do teste.
     hoje = (int(time.time()) + 3 * 3600) // 86400
-    feito = {"trainer": "treinador_tres", "pokemon": "Tyranitar", "secs": 1800.0, "coins": 0, "kills": 1600, "exits": 0,
-             "hordes": 100, "pace": 112.5, "pace_squared": 126.5625}
+    def medida(dia, hunt, nivel, abates):
+        hordas, ritmo = abates // 16, 18000 / abates
+        return {"trainer": "treinador_tres", "pokemon": "Tyranitar", "day": dia, "hunt": hunt, "level": nivel, "secs": 18000.0,
+                "base_xp": abates * 30000.0, "coins": 0, "kills": abates, "exits": 0, "hordes": hordas,
+                "pace": ritmo * hordas, "pace_squared": ritmo * ritmo * hordas}
     (pasta / "hunts.json").write_text(json.dumps({"bonus": {}, "records": [
-        {**feito, "day": dia, "hunt": hunt, "level": nivel, "base_xp": xp}
-        for dia in (hoje, hoje + 1) for hunt, nivel, xp in (("Larvitar", 290, 1e6), ("Pupitar", 300, 1e12))
+        medida(dia, *hunt) for dia in (hoje, hoje + 1) for hunt in (("Larvitar", 290, 2400), ("Pupitar", 300, 3600))
     ]}), "utf-8")
     # Como fica depois de atualizar da 0.1.4, que tinha um perfil por conta.
     (pasta / "profiles" / "slot-1").mkdir(parents=True)
@@ -362,11 +364,17 @@ def confere(d):
     h = hunts[0]
     ok("rendimento medido por hunt", len(hunts) == 1 and (h.get("hunt"), h.get("level"), h.get("pokemon")) == ("Larvitar", 290, "Tyranitar")
        and abs(h["xp_per_hour"] / 360e6 - 1) < 0.1 and abs(h["coins_per_hour"] / -360e3 - 1) < 0.1, hunts)
-    ok("painel mostra a hunt medida", "Larvitar Nv 290" in d.get("huntsNaTela", "") and re.search("medindo|medido ±", d.get("huntsNaTela", "")), repr(d.get("huntsNaTela")))
+    hxh = d.get("hxh") or {}
+    tela = hxh.get("conta1", "")
+    ok("HxH mostra a hunt medida ao lado do previsto", hxh.get("aberto") and "Larvitar Nv 290 · você está aqui" in tela and "Real, medido aqui" in tela and "medido ±" in tela, repr(tela))
+    ok("o i do HxH mostra a conta com os números", re.search(r"\d × [\d.]+ × 4,48 = [\d.]+M XP/h", hxh.get("explica", "")), repr(hxh.get("explica")))
     cedo = d.get("cedo") or {}
-    calculadas = [(c["hunt"], c["source"]) for c in (cedo.get("outlook") or {}).get("calculated", [])]
-    ok("calcula pelo cartão do Pokemon, sem esperar 3 hordas",
-       ("Larvitar", "calculated") in calculadas and all(x["source"] == "measuring" for x in cedo["hunts"]), cedo)
+    calculadas = [c["hunt"] for c in (cedo.get("outlook") or {}).get("ranking", [])]
+    ok("calcula pelo cartão do Pokemon, sem esperar 3 hordas", "Larvitar" in calculadas and all(x["source"] == "measuring" for x in cedo["hunts"]), cedo)
+    sem = (d.get("semSessao") or {}).get("outlook") or {}
+    ok("HxH funciona sem o XP/h na tela do jogo", (sem.get("pokemon"), sem.get("pokemon_level"), sem.get("hunt")) == ("Casco", 562, ["Larvitar", 290])
+       and "Larvitar" in [c["hunt"] for c in sem["ranking"]] and sem["missing_day_type"] is False, sem)
+    ok("conta os abates pelo XP do treinador", 3 <= ((sem.get("check") or {}).get("kills") or 0) < 30, sem.get("check"))
     ok("histórico de hunts continua depois de reabrir", [x["hunt"] for x in r.get("hunts") or []] == ["Larvitar"])
     for conta in "123":
         z = {p["tipo"]: p for p in popups if p["conta"] == conta}
@@ -396,9 +404,9 @@ def confere(d):
     alertas = [a for a in alertas if a not in novos + travou]
     ok("alerta de conta aberta em outro lugar", any(a["conta"] == 2 and a["nivel"] == "err" for a in alertas))
     conselho = "Troque para Pupitar Nv 300"
-    ok("painel recomenda a hunt que rende mais", conselho in d.get("conselhoNaTela", ""), repr(d.get("conselhoNaTela")))
-    tela = d.get("conselhoNaTela", "")
-    ok("painel calcula a hunt vista no Mapa", "Ancient Pupitar Nv 150" in tela and "calculado ±" in tela and "Tyranitar Nv 900" not in tela, repr(tela))
+    tela = hxh.get("conta3", "")
+    ok("HxH acompanha a conta em foco e recomenda a hunt que rende mais", conselho in tela and "Conta 3" in tela, repr(tela))
+    ok("HxH calcula a hunt vista no Mapa", "Ancient Pupitar Nv 150" in tela and "calculado ±" in tela and "Tyranitar Nv 900" not in tela, repr(tela))
     ok("avisa uma vez que outra hunt rende mais", [conselho in a["texto"] for a in alertas if a["conta"] == 3] == [True])
     votos = [a["conta"] for a in alertas if "já pode votar" in a["texto"]]
     ok("lembra uma vez da votação, só na conta liberada", votos == [4], votos)
@@ -408,8 +416,8 @@ def confere(d):
     if avisos is None:
         print("  pulou avisos do sistema  (falta o dbus-monitor)")
     else:
-        ok("captura shiny tem aviso próprio", "SHINY! Conta 2 · treinador_teste capturou Shiny Larvitar" in avisos, "" if "SHINY" in avisos else avisos[-3000:])
-        ok("captura comum avisa com os dados do jogo", "Conta 2 · treinador_teste capturou Charizard" in avisos
+        ok("captura shiny tem aviso próprio", "SHINY! Conta 2 · treinador_dois capturou Shiny Larvitar" in avisos, "" if "SHINY" in avisos else avisos[-3000:])
+        ok("captura comum avisa com os dados do jogo", "Conta 2 · treinador_dois capturou Charizard" in avisos
            and "P2 · IV 162 · Q 1,600 · N 3,704" in avisos)
         ok("captura antiga não vira aviso", "Antigo" not in avisos)
     falsos = [a for a in alertas if a["conta"] not in (2, 3) and "já pode votar" not in a["texto"]]

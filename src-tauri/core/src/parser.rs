@@ -1,4 +1,4 @@
-use crate::forecast::{type_from_label, Card, Type};
+use crate::forecast::{type_from_label, Card, Type, ZMove};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
@@ -27,19 +27,81 @@ pub struct SlotTelemetry {
     pub is_login: bool,
     /// Totais da sessão do jogo, de onde sai o rendimento de cada hunt.
     pub meter: Option<MeterReading>,
-    /// Tipagem do dia, que o Modo Economia mostra.
+    /// Tipagem do dia, que o ícone da cena e o Modo Economia mostram.
     pub day_type: Option<Type>,
+    /// Se o Shield do Novato protege a conta; o jogo só mostra junto do ícone da tipagem.
+    pub shielded: Option<bool>,
+    pub place: Place,
+    /// Pokemon em campo.
+    pub active: ActivePokemon,
+    pub xp_bonus: Option<XpBonus>,
+    /// Quanto do nível atual o treinador já fez, de 0 a 1.
+    pub trainer_progress: Option<f64>,
 }
 
-/// O que é preciso para medir uma hunt. Só existe quando o quadro da sessão está completo.
+/// O que o app lê de uma página do jogo: o texto, e peças que o jogo mantém prontas mesmo quando estão
+/// fora da tela. É só leitura, feita pelo `PAGE_TEXT_SCRIPT`.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct Page {
+    pub title: String,
+    pub body: String,
+    /// Lista de hunts do Mapa, quando está aberta.
+    pub map: String,
+    pub trainer: String,
+    pub trainer_level: String,
+    /// "45,12%".
+    pub trainer_xp: String,
+    /// "Larvitar · nível 290" ou "Centro Pokemon · Cerulean".
+    pub place: String,
+    pub card: Option<PageCard>,
+    /// "XP+348,3%", ou com um segundo bônus, que é o do Pokemon.
+    pub bonus: String,
+    pub day: Option<PageDay>,
+}
+
+/// Cartão do Pokemon em campo.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct PageCard {
+    pub name: String,
+    /// Primeira linha da dica do cartão: a espécie, quando o Pokemon tem apelido.
+    pub hint: String,
+    pub level: String,
+    pub types: Vec<String>,
+    /// "P2IV 162Q 1,600N 3,704".
+    pub badges: String,
+    /// "123 / 456 xp".
+    pub xp: String,
+    /// Tipo do Z-Move, como "FIRE".
+    pub z_move: String,
+    /// O Z-Move é o do inicial, mais fraco.
+    pub starter_z: bool,
+    /// Tem o golpe ensinado que acerta vários de uma vez.
+    pub area_move: bool,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct PageDay {
+    pub kind: String,
+    pub shield: bool,
+}
+
+/// Bônus de XP em %, que vale para o treinador e para o Pokemon separadamente.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct XpBonus {
+    pub trainer: f64,
+    pub pokemon: f64,
+}
+
+/// Totais que só aumentam, para medir uma hunt pelo quanto eles andam.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct MeterReading {
-    pub place: Place,
-    pub active: ActivePokemon,
     /// Bônus de XP do treinador, em %.
     pub xp_bonus: f64,
     pub xp: u64,
-    pub coins: i64,
+    /// Só o quadro da sessão mostra.
+    pub coins: Option<i64>,
     pub kills: u64,
 }
 
@@ -47,17 +109,25 @@ pub struct MeterReading {
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct ActivePokemon {
     pub name: String,
+    /// Espécie, quando o nome é um apelido.
+    pub species: String,
     pub level: u32,
+    /// Quanto do nível atual já foi feito, de 0 a 1.
+    pub progress: f64,
     pub types: Vec<Type>,
     pub card: Option<Card>,
+    pub z_move: Option<ZMove>,
+    /// Tem o golpe que acerta vários de uma vez, que o cálculo não conta.
+    pub area_move: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub enum Place {
     Hunt { name: String, level: u32 },
     /// Centro Pokemon, para onde a equipe volta quando cai.
     Center,
     /// Boss, Safari, Torre, casa: rendem na sessão, mas não são hunt.
+    #[default]
     Other,
 }
 
@@ -142,26 +212,96 @@ fn find_hunt(text: &str) -> Option<(String, u32)> {
 fn find_active_pokemon(text: &str) -> ActivePokemon {
     static RE_POWER: OnceLock<Regex> = OnceLock::new();
     static RE_NAME: OnceLock<Regex> = OnceLock::new();
-    static RE_CARD: OnceLock<Regex> = OnceLock::new();
     let re_power = RE_POWER.get_or_init(|| Regex::new(r"(?m)\bpoder [\d.]+[ \t]*$").unwrap());
     // Entre o nome e o nível podem vir o refino ("+5") e a marca de desmoralizado ("▼").
     let re_name = RE_NAME.get_or_init(|| Regex::new(r"(?m)^(\S[^\n]*?)(?:\s*\+[\d.]+)?\s*▼?\s+Nv[ \t]*(\d+)").unwrap());
-    let re_card = RE_CARD.get_or_init(|| {
-        Regex::new(r"^\s*P\s*([1-5])\s*IV\s*(\d{1,3})\s*Q\s*(\d{1,2}[.,]\d{1,3})(?:\s*(GLITCH))?").unwrap()
-    });
     let Some(power) = re_power.find(text) else {
         return Default::default();
     };
     let Some(name) = re_name.captures_iter(&text[..power.start()]).last() else {
         return Default::default();
     };
-    let card = re_card.captures(&text[power.end()..]).and_then(|c| {
-        let quality = c[3].replace(',', ".").parse().ok().filter(|q| *q > 0.0)?;
-        // No lugar da nota, os lendários mostram "GLITCH".
-        Some(Card::new(c[1].parse().ok()?, quality, c[2].parse().ok()?, name[1].starts_with('✨'), c.get(4).is_some()))
-    });
     let types = text[name.get(0).unwrap().end()..power.start()].split_whitespace().filter_map(type_from_label);
-    ActivePokemon { name: name[1].to_string(), level: name[2].parse().unwrap_or(0), types: types.collect(), card }
+    ActivePokemon {
+        name: name[1].to_string(),
+        level: name[2].parse().unwrap_or(0),
+        types: types.collect(),
+        card: read_badges(&text[power.end()..], name[1].starts_with('✨')),
+        ..Default::default()
+    }
+}
+
+/// Selos do cartão: "P2 IV 162 Q 1,600 N 3,704", juntos ou um por linha.
+fn read_badges(text: &str, shiny: bool) -> Option<Card> {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| {
+        Regex::new(r"^\s*P\s*([1-5])\s*IV\s*(\d{1,3})\s*Q\s*(\d{1,2}[.,]\d{1,3})(?:\s*(GLITCH))?").unwrap()
+    });
+    let c = re.captures(text)?;
+    let quality = c[3].replace(',', ".").parse().ok().filter(|q| *q > 0.0)?;
+    // No lugar da nota, os lendários mostram "GLITCH".
+    Some(Card::new(c[1].parse().ok()?, quality, c[2].parse().ok()?, shiny, c.get(4).is_some()))
+}
+
+fn read_card(card: &PageCard) -> Option<ActivePokemon> {
+    static RE_NAME: OnceLock<Regex> = OnceLock::new();
+    let re_name = RE_NAME.get_or_init(|| Regex::new(r"^(.*?)(?:\s*\+[\d.]+)?\s*▼?$").unwrap());
+    let level = parse_pt_number(&card.level) as u32;
+    let name = re_name.captures(card.name.trim()).map(|c| c[1].to_string()).filter(|n| !n.is_empty() && level > 0)?;
+    let progress = card.xp.split_once('/').map_or(0.0, |(done, whole)| {
+        (parse_pt_number(done) as f64 / parse_pt_number(whole).max(1) as f64).clamp(0.0, 1.0)
+    });
+    Some(ActivePokemon {
+        card: read_badges(&card.badges, name.starts_with('✨')),
+        species: card.hint.trim().to_string(),
+        name,
+        level,
+        progress,
+        types: card.types.iter().filter_map(|t| type_from_label(t)).collect(),
+        z_move: type_from_label(&card.z_move).map(|kind| ZMove { kind, starter: card.starter_z }),
+        area_move: card.area_move,
+    })
+}
+
+fn read_place(text: &str) -> Place {
+    if text.lines().any(|l| l.trim().starts_with("Centro Pokemon ·")) {
+        return Place::Center;
+    }
+    find_hunt(text).map_or(Place::Other, |(name, level)| Place::Hunt { name, level })
+}
+
+fn read_bonus(text: &str) -> Option<XpBonus> {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| Regex::new(r"\+([\d.]+(?:,\d+)?)\s*%").unwrap());
+    let mut all = re.captures_iter(text).filter_map(|c| c[1].replace('.', "").replace(',', ".").parse::<f64>().ok());
+    let trainer = all.next()?;
+    Some(XpBonus { trainer, pokemon: all.next().unwrap_or(trainer) })
+}
+
+/// Lê a página inteira. As peças prontas valem mais que o texto, que só mostra o que está na tela.
+pub fn parse_page(slot_id: u8, page: &Page) -> SlotTelemetry {
+    let mut t = parse_hud_snapshot(slot_id, &page.title, &page.body);
+    if t.is_blank || t.is_login || t.is_conflict || t.is_reconnecting {
+        return t;
+    }
+    let trainer = page.trainer.trim();
+    let trainer_level = parse_pt_number(&page.trainer_level);
+    if !trainer.is_empty() && trainer_level > 0 {
+        (t.trainer, t.level) = (trainer.to_string(), trainer_level.to_string());
+    }
+    if !page.place.trim().is_empty() {
+        t.place = read_place(&page.place);
+    }
+    if let Some(active) = page.card.as_ref().and_then(read_card) {
+        t.active = active;
+    }
+    t.xp_bonus = read_bonus(&page.bonus).or(t.xp_bonus);
+    t.trainer_progress = page.trainer_xp.trim().trim_end_matches('%').replace(',', ".").parse().ok().map(|p: f64| (p / 100.0).clamp(0.0, 1.0));
+    if let Some(day) = &page.day {
+        t.day_type = type_from_label(&day.kind).or(t.day_type);
+        t.shielded = Some(day.shield);
+    }
+    t
 }
 
 fn read_meter(text: &str) -> Option<MeterReading> {
@@ -181,20 +321,10 @@ fn read_meter(text: &str) -> Option<MeterReading> {
     // "ABATES" no Modo Economia e "Pokemon abatidos" no painel Sessão.
     let kills = first(&RE_KILLS, r"(?i)ABAT(?:ES|IDOS)\s+([\d.]+)\s+[\d.]+\s*/h")?;
 
-    let place = if text.lines().any(|l| l.trim().starts_with("Centro Pokemon ·")) {
-        Place::Center
-    } else {
-        match find_hunt(text) {
-            Some((name, level)) => Place::Hunt { name, level },
-            None => Place::Other,
-        }
-    };
     Some(MeterReading {
-        place,
-        active: find_active_pokemon(text),
         xp_bonus: bonus.replace('.', "").replace(',', ".").parse().ok()?,
         xp: parse_pt_number(&xp),
-        coins: parse_pt_signed(&coins),
+        coins: Some(parse_pt_signed(&coins)),
         kills: parse_pt_number(&kills),
     })
 }
@@ -252,6 +382,11 @@ pub fn parse_hud_snapshot(slot_id: u8, title: &str, body: &str) -> SlotTelemetry
         is_login: false,
         meter: None,
         day_type: None,
+        shielded: None,
+        place: Place::Other,
+        active: ActivePokemon::default(),
+        xp_bonus: None,
+        trainer_progress: None,
     };
 
     if trimmed.len() < 20 {
@@ -370,6 +505,9 @@ pub fn parse_hud_snapshot(slot_id: u8, title: &str, body: &str) -> SlotTelemetry
 
     if !t.is_conflict && !t.is_reconnecting && !t.is_login && !t.is_blank {
         t.meter = read_meter(trimmed);
+        t.place = read_place(trimmed);
+        t.active = find_active_pokemon(trimmed);
+        t.xp_bonus = t.meter.as_ref().map(|m| XpBonus { trainer: m.xp_bonus, pokemon: m.xp_bonus });
         t.day_type = find_day_type(trimmed);
         if !t.hunt.is_empty() {
             t.status_text = format!("Em {}", t.hunt);
@@ -441,11 +579,11 @@ Revives
         let t = parse_hud_snapshot(1, "", ECONOMIA);
         assert_eq!(t.hunt, "Dragonite · Outland 2");
         let m = t.meter.unwrap();
-        assert_eq!(m.place, Place::Hunt { name: "Dragonite · Outland 2".into(), level: 290 });
-        assert_eq!((m.active.name.as_str(), m.active.level, m.active.card), ("Tyranitar", 350, None));
-        assert_eq!(m.active.types, [12, 15]);
+        assert_eq!(t.place, Place::Hunt { name: "Dragonite · Outland 2".into(), level: 290 });
+        assert_eq!((t.active.name.as_str(), t.active.level, t.active.card), ("Tyranitar", 350, None));
+        assert_eq!(t.active.types, [12, 15]);
         assert_eq!(m.xp_bonus, 1348.3);
-        assert_eq!((m.xp, m.coins, m.kills), (9_243_588, -69_253, 67));
+        assert_eq!((m.xp, m.coins, m.kills), (9_243_588, Some(-69_253), 67));
     }
 
     #[test]
@@ -454,16 +592,17 @@ Revives
             TREINADOR\nXP treinador\n9.243.588\n69.873.525/h\nXP pokemon\n4.000.000\n30.000.000/h\nGold\n149.253\n\
             1.100.000/h\nPokemon abatidos\n67\n506/h\nCapturas\n2\nCUSTOS\nGold gasto\n−80.000\n600.000/h\n\
             Lucro líquido\n69.253\n523.493/h\n";
-        let m = parse_hud_snapshot(1, "", sessao).meter.unwrap();
-        assert_eq!((m.xp, m.coins, m.kills, m.xp_bonus), (9_243_588, 69_253, 67, 50.0));
-        assert_eq!(m.active.name, "Mr. Mime");
+        let t = parse_hud_snapshot(1, "", sessao);
+        let m = t.meter.unwrap();
+        assert_eq!((m.xp, m.coins, m.kills, m.xp_bonus), (9_243_588, Some(69_253), 67, 50.0));
+        assert_eq!(t.active.name, "Mr. Mime");
     }
 
     #[test]
     fn reads_the_strength_on_the_card() {
         let le = |nome: &str, selos: &str| {
             let texto = ECONOMIA.replace("Tyranitar Nv 350", nome).replace("poder 12.345\n", &format!("poder 12.345\n{selos}\n"));
-            parse_hud_snapshot(1, "", &texto).meter.unwrap().active
+            parse_hud_snapshot(1, "", &texto).active
         };
         let comum = Some(Card::new(2, 1.6, 162.0, false, false));
         assert_eq!(le("Tyranitar Nv 350", "P2 IV 162 Q 1,600 N 3,704").card, comum);
@@ -482,7 +621,7 @@ Revives
         let em = |lugar: &str| {
             let texto = ECONOMIA.replace("Dragonite · Outland 2 · nível 290", lugar);
             // Uma mensagem de outro jogador não pode virar hunt.
-            parse_hud_snapshot(1, "", &format!("{texto}09:33 fulano [12]: Larvitar · nível 290\n")).meter.unwrap().place
+            parse_hud_snapshot(1, "", &format!("{texto}09:33 fulano [12]: Larvitar · nível 290\n")).place
         };
         assert_eq!(em("Centro Pokemon · Cerulean"), Place::Center);
         assert_eq!(em("Arena · Mewtwo · Nv 500"), Place::Other);
@@ -548,5 +687,59 @@ Revives
         let hud = "_kenai\nNv 407\nLarvitar · nível 290\n";
         assert!(!parse_hud_snapshot(1, "", hud).xp_visible);
         assert!(parse_hud_snapshot(1, "", &format!("{hud}XP TREINADOR\n0\n0/h")).xp_visible);
+    }
+
+    /// O que o script lê com a tela normal do jogo, sem o Modo Economia nem o painel Sessão abertos.
+    fn tela_normal() -> Page {
+        Page {
+            body: "_kenai\nNv 407\nPokedex\nbem-vindo ao chat".into(),
+            place: "Larvitar · nível 290".into(),
+            card: Some(PageCard {
+                name: "Blastoise ".into(),
+                hint: "clique para ver a ficha completa".into(),
+                level: "Nv 1.384".into(),
+                types: vec!["ÁGUA".into()],
+                badges: "P2IV 162Q 1,600N 3,704".into(),
+                xp: "1.500.000 / 6.000.000 xp".into(),
+                ..Default::default()
+            }),
+            bonus: "XP+1.289,8%+200%".into(),
+            trainer_xp: "45,12%".into(),
+            day: Some(PageDay { kind: "POISON".into(), shield: true }),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn reads_the_game_without_the_session_on_screen() {
+        let t = parse_page(1, &tela_normal());
+        assert!(t.meter.is_none());
+        assert_eq!((t.trainer.as_str(), t.level.as_str(), t.trainer_progress), ("_kenai", "407", Some(0.4512)));
+        assert_eq!(t.place, Place::Hunt { name: "Larvitar".into(), level: 290 });
+        assert_eq!((t.active.name.as_str(), t.active.level, t.active.progress), ("Blastoise", 1_384, 0.25));
+        assert_eq!((t.active.card, t.active.z_move), (Some(Card::new(2, 1.6, 162.0, false, false)), None));
+        assert_eq!(t.active.types, [2]);
+        assert_eq!(t.xp_bonus, Some(XpBonus { trainer: 1_289.8, pokemon: 200.0 }));
+        assert_eq!((t.day_type, t.shielded), (Some(7), Some(true)));
+    }
+
+    #[test]
+    fn reads_nickname_and_z_move() {
+        let mut page = tela_normal();
+        let card = page.card.as_mut().unwrap();
+        (card.name, card.hint, card.z_move) = ("✨ Shiny Trovão+12▼".into(), "Charizard".into(), "FIRE".into());
+        let t = parse_page(1, &page);
+        assert_eq!((t.active.name.as_str(), t.active.species.as_str()), ("✨ Shiny Trovão", "Charizard"));
+        assert_eq!(t.active.card, Some(Card::new(2, 1.6, 162.0, true, false)));
+        assert_eq!(t.active.z_move, Some(ZMove { kind: 1, starter: false }));
+    }
+
+    #[test]
+    fn a_closed_page_has_no_pokemon() {
+        let page = Page { body: "_kenai\nNv 407\nSem conexão\n".into(), ..tela_normal() };
+        assert_eq!(parse_page(1, &page).active, ActivePokemon::default());
+        let page = Page { card: None, place: "Centro Pokemon · Cerulean".into(), ..tela_normal() };
+        let t = parse_page(1, &page);
+        assert_eq!((t.place, t.active.level), (Place::Center, 0));
     }
 }

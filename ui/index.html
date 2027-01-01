@@ -34,6 +34,7 @@
       <div class="spacer"></div>
 
       <div class="actions-group">
+        <button class="tool-btn" id="btnHxh" title="Hunt x Hunt: qual hunt rende mais XP para a conta em foco, e em que nível trocar">📈 <span>HxH</span></button>
         <button class="tool-btn" id="btnDashboard" title="Painel Unificado de Métricas e Alertas">📊 <span>Painel</span></button>
         <button class="tool-btn" id="btnLives" title="Painel lateral para lives (Twitch / Kick)">📺 <span>Lives</span></button>
         <button class="tool-btn" id="btnWiki" title="Wiki do jogo, para consultar sem sair da hunt">📖 <span>Wiki</span></button>
@@ -105,9 +106,6 @@
         <div class="section-title">Status por Conta (Somente Leitura)</div>
         <div class="account-cards" id="dashboardCards"></div>
 
-        <div class="section-title"><span>HxH: quanto cada hunt rende</span><span id="huntsAccount"></span></div>
-        <div class="hunts-list" id="huntsList"></div>
-
         <div class="section-title">
           <span>Alertas & Eventos Recentes</span>
           <button class="link-btn" id="btnClearEvents">Limpar</button>
@@ -115,6 +113,22 @@
         <div class="events-list" id="eventsList">
           <div class="empty-note">Nenhum alerta registrado ainda.</div>
         </div>
+      </div>
+    </aside>
+
+    <!-- HxH (Hunt x Hunt): a melhor hunt da conta em foco e a hora de trocar -->
+    <aside class="side-drawer hidden" id="drawerHxh">
+      <div class="drawer-header">
+        <h3>📈 HxH · Hunt x Hunt</h3>
+        <div class="drawer-header-actions">
+          <button class="mini-btn" id="btnHxhInfo" title="Como a conta é feita" aria-expanded="false">ℹ️</button>
+          <button class="mini-btn" id="btnCloseHxh" title="Fechar o HxH">✕</button>
+        </div>
+      </div>
+      <div class="drawer-body">
+        <div class="hxh-account"><b id="hxhAccount"></b><span id="hxhPokemon"></span></div>
+        <div class="hxh-info hidden" id="hxhInfo"></div>
+        <div class="hunts-list" id="hxhBody"></div>
       </div>
     </aside>
 
@@ -207,7 +221,7 @@
               <input type="checkbox" id="cfgAlertDisconnect" />
             </label>
             <label class="toggle-row">
-              <span>Avisar quando outra hunt render mais (nunca troca sozinho)</span>
+              <span>HxH: avisar um pouco antes e na hora de trocar de hunt (nunca troca sozinho)</span>
               <input type="checkbox" id="cfgAlertBetterHunt" />
             </label>
             <label class="toggle-row">
