@@ -204,9 +204,10 @@ O app lê o cartão do Pokemon em campo: nível, IV, qualidade, potência e Z-Mo
 As fórmulas são do próprio jogo. As de dano, atributos e tempo dos golpes estão na Poképédia. As de XP e Coins por abate estão em um [arquivo público do site](https://pokeidle.io/shared/sell-value.mjs). Só o tempo entre um selvagem e o próximo é estimado pelo app, com hunts medidas em contas de verdade.
 
 - **Só o XP/h decide.** As Coins aparecem ao lado, mas não mudam a recomendação.
-- **Próxima troca.** O app refaz a conta para cada nível que o Pokemon vai subir. A troca é no nível em que outra hunt passa a render mais que a atual, ou quando o nível do treinador libera uma melhor.
+- **Próxima troca.** O app refaz a conta para cada nível que o Pokemon vai subir. A troca é no nível em que outra hunt passa a render mais que a atual, ou quando o nível do treinador libera uma melhor. Perto desse nível as duas rendem quase o mesmo, então uma diferença pequena no cálculo já muda a troca em dezenas de níveis. O painel mostra essa faixa, que diminui conforme as duas hunts são medidas.
 - **Teste** em vez de **Troque** significa que a diferença é pequena, e os primeiros abates confirmam.
 - **Cada conta corrige o próprio cálculo.** O que ela rende de verdade em uma hunt ajusta essa hunt e, em parte, as outras. Só vale a última hora de caça, no nível que o Pokemon tinha nela. Se ele ganha um Z-Move ou o cartão dele muda, a medida recomeça.
+- **Contas com um Pokemon igual dividem as medidas.** Com a mesma espécie, o mesmo cartão e os mesmos golpes, o que uma conta mede vale para as outras, em qualquer nível. Por isso a troca fica no mesmo nível para todas.
 - **A tela do jogo mostra outra média**, a da sessão inteira desde o último RESET. Por isso ela pode ser um pouco diferente do real que o HxH mostra.
 - O golpe de área não entra no cálculo. A medida mostra quanto ele ajuda.
 - Hunts em que o seu Pokemon cairia o tempo todo ficam fora da lista.
@@ -220,7 +221,7 @@ As fórmulas são do próprio jogo. As de dano, atributos e tempo dos golpes est
 **Para conferir o cálculo**, o [registro do aplicativo](#registro-do-aplicativo) traz uma tabela com o previsto e o real de cada 5 minutos de caça:
 
 - `formula_`: só o que o cartão do Pokemon diz, sem correção.
-- `chegada_`: o que o HxH dizia quando você chegou na hunt. `chegada_abates_ja_medidos` em 0 quer dizer que a conta nunca tinha medido aquela hunt.
+- `chegada_`: o que o HxH dizia quando você chegou na hunt. `chegada_abates_ja_medidos` em 0 quer dizer que nem a conta nem outra com um Pokemon igual tinha medido aquela hunt.
 - `hxh_`: o que ele dizia no começo daqueles 5 minutos, já corrigido pelas medidas.
 - `real_`: o que aconteceu só naqueles 5 minutos.
 - `sessao_do_jogo_`: o número por hora que o jogo mostra, da sessão inteira.

@@ -4,7 +4,7 @@
 //! mostra não serve: a sessão não zera na troca, então ele mistura todas as hunts que passaram por ela.
 //! Com o quadro da sessão fechado, os abates saem do XP do treinador, que o jogo mostra sempre.
 //! O cálculo das hunts e a recomendação ficam em `planner`.
-use crate::forecast::{is_shielded, species, total_xp, xp_per_kill, Card, Species, Type, ZMove};
+use crate::forecast::{is_shielded, species, total_xp, xp_per_kill, Species, Type, WALK_SECS};
 use crate::parser::{ActivePokemon, Area, MeterReading, Place, SlotTelemetry, XpBonus};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -29,6 +29,9 @@ const USUAL_SPREAD: f64 = 0.10;
 const MAX_KILLS_PER_SEC: f64 = 0.5;
 /// Abates que podem aparecer juntos em uma leitura só.
 const BURST: f64 = 5.0;
+/// Ao abrir, a página recebe de uma vez os abates feitos enquanto ela estava fechada. Por este tempo, mais
+/// abates do que dá para fazer só andando não contam.
+const OPENING_SECS: f64 = 30.0;
 /// Quanto de caça entra na medida que corrige o cálculo. O Pokemon muda de nível e de golpes, então o que
 /// ele rendia horas atrás não mostra o que ele rende agora.
 const RECENT_SECS: f64 = 3_600.0;
@@ -126,8 +129,8 @@ pub struct Sample {
     pub(crate) kills: u64,
     pub(crate) away: bool,
     pub(crate) pokemon_level: u32,
-    /// A força do Pokemon mudou: o que ele rendia antes não vale mais.
-    pub(crate) stronger: bool,
+    /// Ficha do Pokemon no fim do trecho, de `build_of`.
+    pub(crate) build: Option<String>,
     /// Níveis no começo e no fim do trecho.
     pub(crate) from: Levels,
     pub(crate) to: Levels,
@@ -145,21 +148,14 @@ struct Mark {
     came_back: bool,
 }
 
-/// O que muda a força do Pokemon sem ser o nível.
-#[derive(Debug, Clone, PartialEq)]
-struct Build {
-    card: Card,
-    z_move: Option<ZMove>,
-    area_move: bool,
-    refine: u32,
-    demoralized: bool,
-}
-
-impl Build {
-    fn read(active: &ActivePokemon) -> Option<Self> {
-        let ActivePokemon { card, z_move, area_move, refine, demoralized, .. } = *active;
-        Some(Build { card: card?, z_move, area_move, refine, demoralized })
-    }
+/// O que faz a força do Pokemon, sem o nível: dois com a mesma ficha rendem o mesmo em qualquer conta.
+/// `None` quando o app não leu a espécie ou o cartão.
+pub(crate) fn build_of(active: &ActivePokemon) -> Option<String> {
+    let ActivePokemon { card, z_move, area_move, refine, demoralized, .. } = active;
+    species(&active.species).or_else(|| species(&active.name))?;
+    let name = if active.species.is_empty() { &active.name } else { &active.species };
+    let z_move = z_move.map(|z| (z.kind, z.starter));
+    Some(format!("{name} {} {z_move:?} {area_move} {refine} {demoralized}", card.as_ref()?.key()))
 }
 
 /// Acompanha uma conta e devolve um trecho sempre que os totais aumentam.
@@ -167,22 +163,17 @@ impl Build {
 pub struct HuntMeter {
     mark: Option<Mark>,
     situation: Option<Situation>,
-    /// Última força lida de cada Pokemon de cada treinador, e se ela mudou desde o último trecho dele.
-    builds: HashMap<(String, String), (Build, bool)>,
+    /// Quando a página voltou a mostrar a hunt, depois de abrir ou de uma queda de conexão.
+    opened: Option<Instant>,
 }
 
 impl HuntMeter {
     pub fn on_telemetry(&mut self, t: &SlotTelemetry, now: Instant) -> Option<Sample> {
         if t.is_conflict || t.is_reconnecting || t.is_blank || t.is_login {
-            (self.mark, self.situation) = (None, None);
+            *self = Self::default();
             return None;
         }
         self.situation = Situation::read(t).or_else(|| self.situation.take());
-        if let Some(build) = Build::read(&t.active) {
-            let (last, changed) = self.builds.entry((t.trainer.clone(), t.active.name.clone())).or_insert_with(|| (build.clone(), false));
-            *changed |= *last != build;
-            *last = build;
-        }
         let reading = t.meter.clone().or_else(|| read_trainer_xp(t));
         let (hunt, level) = match &t.place {
             Place::Hunt { name, level } if !t.trainer.is_empty() => (name.clone(), *level),
@@ -208,6 +199,7 @@ impl HuntMeter {
         };
 
         let since = |start: Instant| now.duration_since(start).as_secs_f64();
+        let opening = since(*self.opened.get_or_insert(now)) <= OPENING_SECS && !t.active.area_move;
         let away_secs = mark.away_since.take().map(|start| {
             mark.came_back = true;
             since(start)
@@ -230,6 +222,7 @@ impl HuntMeter {
             // Totais menores: a sessão foi zerada no jogo.
             && reading.xp >= old.xp
             && reading.kills >= old.kills
+            && !(opening && (reading.kills - old.kills) as f64 > 3.0 + since(mark.at) / WALK_SECS)
             && (reading.coins.is_some() || (reading.kills - old.kills) as f64 <= BURST + MAX_KILLS_PER_SEC * since(mark.at));
         if !continuous {
             self.mark = Some(new_mark);
@@ -249,7 +242,7 @@ impl HuntMeter {
             kills: reading.kills - old.kills,
             away: mark.came_back,
             pokemon_level: t.active.level,
-            stronger: self.builds.get_mut(&(mark.spot.trainer.clone(), mark.spot.pokemon.clone())).is_some_and(|b| std::mem::take(&mut b.1)),
+            build: build_of(&t.active).filter(|_| t.active.name == mark.spot.pokemon),
             from: mark.levels,
             to: new_mark.levels,
         };
@@ -282,6 +275,8 @@ pub(crate) struct Record {
     pub hunt: String,
     pub level: u32,
     pub pokemon: String,
+    /// Ficha do Pokemon, de `build_of`. Vazia nas versões até a 0.1.7 e quando o app não leu o cartão.
+    pub build: String,
     pub day: i64,
     pub secs: f64,
     /// XP sem os bônus, para comparar hunts feitas com boosts diferentes.
@@ -431,6 +426,8 @@ pub struct HuntSummary {
     pub xp_per_kill: f64,
     /// Margem de erro, em %.
     pub margin: f64,
+    /// Abates medidos que entraram no número, desta conta ou de outra com o mesmo Pokemon.
+    pub known_kills: u64,
 }
 
 /// Todas as Outlands têm os mesmos Pokemon, no mesmo nível: "Dragonite · Outland 2" é Dragonite.
@@ -479,8 +476,16 @@ impl History {
         let others = self.areas.get(&name).map(|a| a.others.clone()).unwrap_or_default();
         self.learn_areas(vec![Area { name, level: spot.level, others }]);
         self.bonus.insert(spot.trainer.clone(), xp_bonus);
-        if sample.stronger {
-            self.records.iter_mut().filter(|r| r.trainer == spot.trainer && r.pokemon == spot.pokemon).for_each(|r| r.recent.clear());
+        // Outro cartão ou outros golpes: o que ele rendia antes não vale mais.
+        let mut changed = false;
+        if let Some(build) = &sample.build {
+            for r in self.records.iter_mut().filter(|r| r.trainer == spot.trainer && r.pokemon == spot.pokemon && r.build != *build) {
+                if !r.build.is_empty() {
+                    r.recent.clear();
+                    changed = true;
+                }
+                r.build.clone_from(build);
+            }
         }
         let found = self.records.iter().position(|r| {
             r.day == day && r.trainer == spot.trainer && r.hunt == spot.hunt && r.level == spot.level && r.pokemon == spot.pokemon
@@ -492,6 +497,9 @@ impl History {
             self.records.len() - 1
         });
         let record = &mut self.records[index];
+        if let Some(build) = &sample.build {
+            record.build.clone_from(build);
+        }
         record.secs += sample.secs;
         record.base_xp += sample.xp as f64 / (1.0 + xp_bonus / 100.0);
         record.kills += sample.kills;
@@ -501,7 +509,7 @@ impl History {
         }
         record.exits += u32::from(sample.away);
         // O trecho em que a força mudou tem um pouco de cada.
-        if !sample.stronger {
+        if !changed {
             record.add_recent(&sample);
         }
         record.open_secs += sample.secs;
@@ -539,6 +547,7 @@ impl History {
                     source: if t.ready() { "measured" } else { "measuring" },
                     margin: t.margin() * 100.0,
                     pokemon_level: t.pokemon_level(),
+                    known_kills: t.kills,
                     hunt: t.hunt,
                     level: t.level,
                     pokemon: t.pokemon,
@@ -555,6 +564,7 @@ impl History {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::forecast::{Card, ZMove};
     use crate::parser::parse_hud_snapshot;
     use std::time::Duration;
 
@@ -748,7 +758,7 @@ mod tests {
 
         let sample = Sample {
             spot: Spot { trainer: "conta".into(), hunt: "Nova".into(), level: 1, pokemon: String::new() },
-            xp_bonus: 0.0, secs: 1.0, xp: 1, coins: None, kills: 1, away: false, pokemon_level: 1, stronger: false,
+            xp_bonus: 0.0, secs: 1.0, xp: 1, coins: None, kills: 1, away: false, pokemon_level: 1, build: None,
             from: Levels::default(), to: Levels::default(),
         };
         lido.add(sample, DAY + KEEP_DAYS);
@@ -835,6 +845,30 @@ mod tests {
         assert!(dia.kills == 1_920 && dia.recent.len() <= 13, "{}", dia.recent.len());
         assert_eq!(dia.lately().unwrap().base_xp, 1_000.0 / 2.0 * dia.lately().unwrap().kills as f64);
         assert_eq!(c.resumo()[0].kills_per_hour.round(), 720.0);
+    }
+
+    #[test]
+    fn abates_que_chegam_juntos_ao_abrir_nao_contam() {
+        let mut c = Conta::em("Larvitar · nível 290");
+        c.le(0);
+        // Feitos com a página fechada, chegam de uma vez.
+        (c.xp, c.kills) = (12_000, 12);
+        c.le(10);
+        assert!(c.history.records.is_empty());
+        c.caca(2, 1_000, 0);
+        assert_eq!(c.history.records[0].kills, 12);
+        // Com a página já aberta há mais tempo, uma leitura atrasada vale.
+        (c.xp, c.kills) = (c.xp + 12_000, c.kills + 12);
+        c.le(10);
+        assert_eq!(c.history.records[0].kills, 24);
+        // Uma queda de conexão começa de novo.
+        c.aviso = "Sessão caiu. Reconectando...";
+        c.le(10);
+        c.aviso = "";
+        c.le(10);
+        (c.xp, c.kills) = (c.xp + 12_000, c.kills + 12);
+        c.le(10);
+        assert_eq!(c.history.records[0].kills, 24);
     }
 
     #[test]
