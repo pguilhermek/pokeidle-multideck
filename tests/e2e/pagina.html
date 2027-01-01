@@ -72,6 +72,8 @@ Revives</pre>
   if (conta === "3") {
     hud.firstChild.data = hud.firstChild.data.replace("treinador_teste", "treinador_tres");
     document.getElementById("tr-nick").textContent = "treinador_tres";
+    // Com a mesma ficha, as contas 1 e 4 usariam as medidas desta.
+    hud.querySelectorAll("span span")[1].textContent = "IV 161";
     // O Mapa em modo Lista fica no fim da página, depois de um chat comprido.
     const depois = document.createElement("pre");
     depois.textContent = "09:33 fulano [12]: bom dia\n".repeat(400)

@@ -64,7 +64,7 @@ struct Promise {
     kills_h: f64,
     xp_h: f64,
     coins_h: Option<f64>,
-    /// Abates que a conta já tinha medido ali; com 0, é previsão pura.
+    /// Abates já medidos ali, por esta conta ou por outra com o mesmo Pokemon; com 0, é previsão pura.
     known_kills: u64,
     advice: String,
     next: Option<Leg>,
@@ -80,7 +80,7 @@ impl Promise {
             kills_h: here.kills_per_hour,
             xp_h: here.xp_per_hour,
             coins_h: here.coins_per_hour,
-            known_kills: o.check.as_ref().map_or(0, |c| c.kills),
+            known_kills: here.known_kills,
             advice: o.advice.target.clone().unwrap_or_else(|| "ficar".into()),
             next: o.route.first().cloned(),
             hunt,

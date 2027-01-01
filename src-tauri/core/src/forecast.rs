@@ -108,6 +108,10 @@ pub struct Species {
 }
 
 impl Species {
+    pub fn has_type(&self, kind: Type) -> bool {
+        self.types.contains(&kind)
+    }
+
     /// hp, atk, def, spAtk, spDef, speed.
     pub fn base_stats(&self) -> [f64; 6] {
         [self.hp, self.atk, self.def, self.sp_atk, self.sp_def, self.speed]
@@ -225,6 +229,11 @@ pub struct Card {
 }
 
 impl Card {
+    /// Identifica o cartão no histórico.
+    pub fn key(&self) -> String {
+        format!("{:.4} {:.4} {:.2}", self.power, self.hp_power, self.iv)
+    }
+
     /// `potency` vai de 1 a 5 e `total_iv` soma os 6 atributos.
     pub fn new(potency: usize, quality: f64, total_iv: f64, shiny: bool, legendary: bool) -> Self {
         let potency = POTENCY[potency.clamp(1, 5) - 1];

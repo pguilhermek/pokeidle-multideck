@@ -358,15 +358,27 @@ function renderDashboard() {
       </div>`
       )
       .join("");
-    const latest = state.events[0];
-    const icon = latest.level === "err" ? "🔴" : latest.level === "warn" ? "🟡" : "🟢";
-    $("barLastAlert").textContent = `${icon} [S${latest.slot_id}] ${latest.message}`;
   }
+  renderLastAlert();
+}
+
+// Um aviso comum sai da barra depois de um tempo: o que ele dizia pode não valer mais.
+const ALERT_IN_BAR_MS = 10 * 60 * 1000;
+
+function renderLastAlert() {
+  const latest = state.events[0];
+  const old = latest && !["err", "warn"].includes(latest.level) && Date.now() - latest.at > ALERT_IN_BAR_MS;
+  if (!latest || old) {
+    $("barLastAlert").textContent = "🟢 Tudo normal";
+    return;
+  }
+  const icon = latest.level === "err" ? "🔴" : latest.level === "warn" ? "🟡" : "🟢";
+  $("barLastAlert").textContent = `${icon} ${latest.time.slice(0, 5)} [S${latest.slot_id}] ${latest.message}`;
 }
 
 const HUNT_SOURCE = {
   measuring: () => ["medindo", "Poucos abates medidos: a sorte ainda pesa muito"],
-  measured: (h) => [`medido ±${Math.round(h.margin)}%`, "Corrigido pelo que esta conta já mediu lá. A margem diminui com o tempo"],
+  measured: (h) => [`medido ±${Math.round(h.margin)}%`, "Corrigido pelo que esta conta, ou outra com um Pokemon igual, já mediu lá. A margem diminui com o tempo"],
   calculated: (h) => [`calculado ±${Math.round(h.margin)}%`, "Calculado com as fórmulas do jogo e a força deste Pokemon"],
 };
 
@@ -432,18 +444,22 @@ function nextSwitch(s, o) {
   const leg = o.route[0];
   if (!leg) return null;
   const moving = o.advice.target || o.advice.action === "go";
+  const [from, to] = leg.between ?? [leg.at_level, leg.at_level];
+  const wide = to - from > leg.at_level * 0.05;
   const box = el(
     "div",
     "hxh-next",
     el("span", "hunt-detail", moving ? "Depois dela, troque para" : "Próxima troca"),
     el("span", "hxh-target", `${leg.hunt} Nv ${leg.level}`),
-    el("span", "hxh-level", `quando ${o.pokemon} chegar ao Nv ${leg.at_level}`),
+    el("span", "hxh-level", `quando ${o.pokemon} chegar ${wide ? "perto do" : "ao"} Nv ${leg.at_level}`),
     el("span", "hunt-detail", `Daqui a cerca de ${fmtDuration(leg.secs)}, ${fmtWhen(s.outlookAt + leg.secs * 1000)}. Lá vai render ${fmtXp(leg.xp_per_hour)}.`)
   );
   const notes = [];
   if (leg.unlocks_at) notes.push(`Ela libera quando o treinador chegar ao Nv ${leg.unlocks_at}.`);
-  if (leg.between && leg.between[0] !== leg.between[1]) {
-    notes.push(`Com a margem do cálculo, a troca pode ficar entre o Nv ${leg.between[0]} e o ${leg.between[1]}.`);
+  if (to > from) {
+    notes.push(`O nível ainda pode mudar, entre ${from <= o.pokemon_level ? "agora" : `o Nv ${from}`} e o Nv ${to}. Perto da troca as duas hunts rendem quase o mesmo.`);
+    const target = o.ranking.find((h) => h.hunt === leg.hunt && h.level === leg.level);
+    if (wide && target?.source !== "measured") notes.push(`Caçar uns 10 minutos em ${leg.hunt} diminui essa dúvida, e vale para todas as contas com um ${o.pokemon} igual.`);
   }
   if (notes.length) box.append(el("span", "hunt-detail", notes.join(" ")));
   return box;
@@ -464,7 +480,9 @@ function proof(s, o) {
   let verdict = "Os 3 primeiros abates já começam a confirmar o previsto.";
   if (c) {
     const off = (c.measured_xp / c.predicted_xp - 1) * 100;
-    if (Math.abs(off) > c.measured_margin) {
+    if (c.ready && c.measured_margin > 5) {
+      verdict = `Ainda são poucos abates: só pela sorte, o real pode variar uns ${fmtNumber(c.measured_margin)}%. Com uma hora de caça, ele fica firme.`;
+    } else if (Math.abs(off) > c.measured_margin) {
       verdict = `Está rendendo ${off < 0 ? "menos" : "mais"} que o previsto. O HxH já usa o valor real nas contas.`;
     } else {
       verdict = c.ready ? "O previsto confere com o real." : "Até aqui confere com o previsto. A cada abate a medida fica mais firme.";
@@ -503,7 +521,7 @@ function renderHxhInfo(o) {
   const own = o?.checked_hunts
     ? `${o.checked_hunts === 1 ? "Na hunt que esta conta já mediu" : `Nas ${o.checked_hunts} hunts que esta conta já mediu`}, o previsto errou ${fmtNumber(o.average_error, 1)}% em média.`
     : "Em 8 hunts de contas de verdade, o previsto errou 4% em média e 11% no pior caso.";
-  lines.push(el("p", "", `${own} O que a conta mede corrige as próximas previsões.`));
+  lines.push(el("p", "", `${own} O que a conta mede corrige as próximas previsões, dela e das outras contas com um Pokemon igual.`));
   $("hxhInfo").replaceChildren(...lines);
 }
 
@@ -585,6 +603,7 @@ function renderDrawersAndButtons() {
 function renderSystemBar() {
   $("sysRamFree").textContent = `💾 RAM Livre: ${state.system.ramFreeGb.toFixed(2)} / ${state.system.ramTotalGb.toFixed(1)} GB`;
   $("sysRamApp").textContent = `⚡ App: ${state.system.appRamMb.toFixed(0)} MB`;
+  renderLastAlert();
 }
 
 function renderAll() {
@@ -942,7 +961,6 @@ function wireEvents() {
   $("btnRefreshMetrics").addEventListener("click", () => invoke("poll_now"));
   $("btnClearEvents").addEventListener("click", () => {
     state.events = [];
-    $("barLastAlert").textContent = "🟢 Tudo normal";
     renderDashboard();
   });
   $("barLastAlert").addEventListener("click", () => {
@@ -991,7 +1009,7 @@ async function init() {
   await listen("hunts-updated", ({ payload }) => loadHunts(state.slots[payload - 1]));
 
   await listen("slot-alert", ({ payload }) => {
-    state.events.unshift(payload);
+    state.events.unshift({ ...payload, at: Date.now() });
     if (state.events.length > 80) state.events.pop();
     renderDashboard();
   });
