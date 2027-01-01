@@ -27,6 +27,8 @@ WINDOWS = os.name == "nt"
 APP = SAIDA / ("app-teste.exe" if WINDOWS else "app-teste")
 LIMITE_S = 150
 SEM_AVANCO_S = 45
+# A primeira abertura do motor web em uma máquina recém-criada pode passar de 45 s.
+ABERTURA_S = 120
 DIAGNOSTICO = SAIDA / "diagnostico"
 WEBHOOK = "http://127.0.0.1:9/webhook-antigo"
 
@@ -161,8 +163,11 @@ def roda():
             except (OSError, ValueError):
                 pass  # o app estava gravando
             if diario.get("passo") != passo:
+                if passo is None:
+                    print(f"o app levou {time.time() - comeco:.0f} s para abrir", flush=True)
+                    comeco = time.time()
                 passo, avanco = diario.get("passo"), time.time()
-            elif time.time() - avanco > SEM_AVANCO_S:
+            elif time.time() - avanco > (ABERTURA_S if passo is None else SEM_AVANCO_S):
                 break
             if "quatro_na_tela" in diario.get("fases", {}):
                 conflito.set()
