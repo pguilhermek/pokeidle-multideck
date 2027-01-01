@@ -92,6 +92,14 @@ pub fn keep_running_when_hidden(wv: &Webview) {
     });
 }
 
+/// No WebKitGTK 2.50 (Ubuntu 22.04), esconder e mostrar telas do mesmo processo o derruba em segundos,
+/// com todas as contas dentro. No 2.52 o mesmo teste não derrubou nada.
+fn sharing_is_stable() -> bool {
+    // SAFETY: só leem a versão da biblioteca carregada.
+    let version = unsafe { (webkit2gtk_sys::webkit_get_major_version(), webkit2gtk_sys::webkit_get_minor_version()) };
+    version >= (2, 52)
+}
+
 /// Abre a conta no mesmo processo do motor web que outra já aberta: o código e as imagens do jogo
 /// ficam na memória uma vez só. Chamar fora da thread da janela, porque espera por ela.
 pub fn share_process(builder: WebviewBuilder<Wry>, open: Option<Webview>) -> WebviewBuilder<Wry> {
@@ -99,11 +107,14 @@ pub fn share_process(builder: WebviewBuilder<Wry>, open: Option<Webview>) -> Web
     // SAFETY: só passa de uma thread para outra; quem usa a tela é a thread da janela, em `add_child`.
     unsafe impl Send for Sendable {}
 
+    let Some(open) = open.filter(|_| sharing_is_stable()) else {
+        return builder;
+    };
     let (tx, rx) = std::sync::mpsc::channel();
-    let asked = open.is_some_and(|wv| wv.with_webview(move |pw| drop(tx.send(Sendable(pw.inner())))).is_ok());
+    let _ = open.with_webview(move |pw| drop(tx.send(Sendable(pw.inner()))));
     match rx.recv() {
-        Ok(Sendable(view)) if asked => builder.with_related_view(view),
-        _ => builder,
+        Ok(Sendable(view)) => builder.with_related_view(view),
+        Err(_) => builder,
     }
 }
 

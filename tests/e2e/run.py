@@ -223,11 +223,16 @@ def roda():
             if diario.get("passo") == "popups":
                 abrir_popups.set()
             if str(diario.get("passo")).startswith("conta travada"):
+                if WINDOWS and not travar.is_set():  # TEMPORARIO
+                    cdb = r"C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe"
+                    subprocess.Popen([cdb, "-p", str(app.pid), "-c", "sxd ld; sxd ud; sxd ct; sxd et; g; .lastevent; .exr -1; kc 60; qd"], stdin=subprocess.DEVNULL)
                 travar.set()
             if "na_bandeja" in diario.get("fases", {}) and not reaberto:
                 reaberto = True
                 segunda = subprocess.Popen([str(APP)], env=env)
         diario["app_vivo"] = app.poll() is None
+        if not diario["app_vivo"]:
+            print(f"o app fechou sozinho, código {app.returncode}, em: {passo}", flush=True)
         diario.update(diario_extra)
         diario["reaberto"] = reabre(app, arquivo, env) if diario.get("fim") else {}
         diario["segunda_copia_fechou"] = segunda is not None and segunda.wait(10) == 0
@@ -336,7 +341,10 @@ def confere(d):
     ok("fechar uma janela não fecha as outras", len(j.get("outras", [])) == 1, j)
     ok("desligar a conta fecha o chat solto dela", j.get("sobraram") == [], j)
     alertas = d.get("alertas") or []
-    ok("as quatro contas dividem um processo", d.get("paginas") == 2, f"{d.get('paginas')} processos de página, com a interface")
+    # No WebKitGTK antes do 2.52 o app separa as contas de propósito (veja `sharing_is_stable`).
+    antigo = not WINDOWS and subprocess.run(["pkg-config", "--atleast-version=2.52", "webkit2gtk-4.1"]).returncode != 0
+    ok("as quatro contas " + ("têm processos separados" if antigo else "dividem um processo"), d.get("paginas") == (5 if antigo else 2),
+       f"{d.get('paginas')} processos de página, com a interface")
     novos = [a for a in alertas if a["texto"].startswith("As contas agora")]
     ok("quem vem da 0.1.4 é avisado uma vez para entrar de novo", len(novos) == 1, novos)
     travou = [a for a in alertas if "recarregado: a página não respondia" in a["texto"] and a["nivel"] == "warn"]

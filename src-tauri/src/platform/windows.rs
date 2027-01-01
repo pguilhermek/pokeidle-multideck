@@ -89,6 +89,7 @@ pub fn end_page_process(wv: &Webview) {
             core.cast::<ICoreWebView2_20>()?.FrameId(&mut frame)?;
             let environment = core.cast::<ICoreWebView2_2>()?.Environment()?.cast::<ICoreWebView2Environment13>()?;
             let handler = GetProcessExtendedInfosCompletedHandler::create(Box::new(move |err, processes| {
+                eprintln!("TEMP resposta {err:?} {}", processes.is_some());
                 err?;
                 if let Some(pid) = processes.map(|p| pid_drawing(&p, frame)).transpose()?.flatten() {
                     terminate(pid)?;
@@ -97,6 +98,7 @@ pub fn end_page_process(wv: &Webview) {
             }));
             environment.GetProcessExtendedInfos(&handler)
         })();
+        eprintln!("TEMP pedido {result:?}");
         if let Err(e) = result {
             eprintln!("Não foi possível encerrar a página travada: {e}");
         }
@@ -126,6 +128,7 @@ unsafe fn pid_drawing(processes: &ICoreWebView2ProcessExtendedInfoCollection, fr
 }
 
 unsafe fn terminate(pid: u32) -> windows::core::Result<()> {
+    eprintln!("TEMP encerra {pid}, app {}", std::process::id());
     let process = OpenProcess(PROCESS_TERMINATE, false, pid)?;
     let result = TerminateProcess(process, 1);
     let _ = CloseHandle(process);
