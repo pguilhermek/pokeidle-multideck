@@ -1,5 +1,11 @@
 # Versões
 
+## Próxima versão
+
+- **Notificação de cada captura**, com a conta, o Pokemon, nível, P, IV, Q, N e se é shiny. Aparece mesmo com os avisos e os sons do jogo desligados, e some sozinha. A de shiny tem som e fica guardada na central de notificações.
+- **Alerta de queda**: o app avisa quando o seu Pokemon ou o time todo cai, com ou sem revive. Em um ciclo de revive, manda um resumo a cada 5 minutos, com as quedas e os revives gastos.
+- **Poções, Pokébolas e revives agora têm um liga e desliga cada um, e vêm desligados.** Quem usa esses alertas precisa ligá-los de novo em ⚙️ Configurações. As quantidades continuam salvas.
+
 ## 0.1.5
 
 - **Depois de atualizar, entre de novo em cada conta, uma única vez.** Elas ficam paradas até você entrar, então não atualize no meio de um boss nem na hora de dormir. As próximas aberturas voltam a manter o login.

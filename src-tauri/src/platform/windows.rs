@@ -3,7 +3,7 @@ use crate::config::AppConfig;
 use pokeidle_core::process::tree_of;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 use tauri::utils::{config::BundleType, platform::bundle_type};
 use tauri::webview::{NewWindowFeatures, WebviewBuilder};
@@ -220,28 +220,48 @@ pub fn read_page_text(wv: &Webview, done: impl FnOnce(String) + Send + 'static) 
     });
 }
 
-pub fn notify(title: &str, body: &str) {
+/// O título e o texto vão por variáveis de ambiente, e não dentro do comando, porque podem trazer nomes
+/// vindos do jogo, e o PowerShell trata até aspas curvas como fim de texto.
+const TOAST_SCRIPT: &str = r#"
+$ErrorActionPreference = 'Stop'
+[void][Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
+$xml = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02)
+$nodes = $xml.GetElementsByTagName('text')
+[void]$nodes.Item(0).AppendChild($xml.CreateTextNode($env:MULTIDECK_TITLE))
+[void]$nodes.Item(1).AppendChild($xml.CreateTextNode($env:MULTIDECK_BODY))
+if ($env:MULTIDECK_PASSING) {
+    $audio = $xml.CreateElement('audio')
+    $audio.SetAttribute('silent', 'true')
+    [void]$xml.DocumentElement.AppendChild($audio)
+}
+$toast = [Windows.UI.Notifications.ToastNotification]::new($xml)
+if ($env:MULTIDECK_PASSING) { $toast.ExpirationTime = [DateTimeOffset]::Now.AddMinutes(2) }
+[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('PokeIdle MultiDeck').Show($toast)
+"#;
+
+/// `passing`: some sozinha, sem som e sem ficar guardada na central de notificações.
+pub fn notify(title: &str, body: &str, passing: bool) {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x08000000;
+    /// Cada aviso abre um PowerShell; um por vez não pesa no jogo.
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
-    let safe_title = title.replace('\'', "''").replace('"', "");
-    let safe_body = body.replace('\'', "''").replace('"', "");
-
-    let script = format!(
-        "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null; \
-         $xml = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02); \
-         $nodes = $xml.GetElementsByTagName('text'); \
-         $nodes.Item(0).AppendChild($xml.CreateTextNode('{safe_title}')) > $null; \
-         $nodes.Item(1).AppendChild($xml.CreateTextNode('{safe_body}')) > $null; \
-         $toast = [Windows.UI.Notifications.ToastNotification]::new($xml); \
-         [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('PokeIdle MultiDeck').Show($toast)"
-    );
-
+    let mut command = std::process::Command::new("powershell");
+    command
+        .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", TOAST_SCRIPT])
+        .env("MULTIDECK_TITLE", title)
+        .env("MULTIDECK_BODY", body)
+        .creation_flags(CREATE_NO_WINDOW);
+    if passing {
+        command.env("MULTIDECK_PASSING", "1");
+    }
     std::thread::spawn(move || {
-        let _ = std::process::Command::new("powershell")
-            .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &script])
-            .creation_flags(CREATE_NO_WINDOW)
-            .output();
+        let _turn = ONE_AT_A_TIME.lock();
+        match command.output() {
+            Ok(out) if out.status.success() => {}
+            Ok(out) => eprintln!("Não foi possível mostrar a notificação: {}", String::from_utf8_lossy(&out.stderr)),
+            Err(e) => eprintln!("Não foi possível mostrar a notificação: {e}"),
+        }
     });
 }
 
