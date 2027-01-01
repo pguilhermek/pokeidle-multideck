@@ -3,7 +3,7 @@
 ## Próxima versão
 
 - **Depois de atualizar, entre de novo em cada conta, uma única vez.** Elas ficam paradas até você entrar, então não atualize no meio de um boss nem na hora de dormir. As próximas aberturas voltam a manter o login.
-- **Menos memória com várias contas.** As contas agora dividem o mesmo jogo, como no multi do site. Com 4 contas na tela de login, no Linux, o app passou de 1,8 GB para entre 1,1 e 1,3 GB.
+- **Menos memória com várias contas.** As contas agora dividem o mesmo jogo, como no multi do site. Com 4 contas na tela de login, no Linux, o app passou de 1,8 GB para entre 1,1 e 1,35 GB.
 - **Se uma conta trava, as outras param junto.** Em cerca de um minuto, o app encerra a página travada e recarrega todas. Antes, no Linux, uma página travada de vez não voltava.
 - **Pop-ups e abas novas abrem, como no navegador.** Votação, Tracker, termos, vínculo de contas, pagamento, Discord e o chat solto do jogo agora abrem em uma janela do app, já com o login da conta que pediu. Antes, o clique não fazia nada.
 - O título dessas janelas mostra o site e o número da conta. Links e logins das Lives também funcionam.

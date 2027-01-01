@@ -125,7 +125,7 @@ Para o lembrete da votação acertar a hora, abra o **Vote & Ganhe** do jogo uma
 
 Medido com uma conta real em um notebook com Ryzen 5 3500U e Debian 13. O resultado muda conforme o computador e o que está acontecendo no jogo. Ainda não há medição com contas reais no Windows.
 
-A memória não cai muito no stand-by porque a página precisa continuar carregada para a conta não desconectar. As contas dividem o mesmo jogo, então as outras gastam menos que a primeira. Com 4 contas na tela de login, no Linux, o app gasta entre 1,1 e 1,3 GB, contra 1,8 GB com as contas separadas. Ainda não há medição com 4 contas caçando.
+A memória não cai muito no stand-by porque a página precisa continuar carregada para a conta não desconectar. As contas dividem o mesmo jogo, então as outras gastam menos que a primeira. Com 4 contas na tela de login, no Linux, o app gasta entre 1,1 e 1,35 GB, contra 1,8 GB com as contas separadas. Ainda não há medição com 4 contas caçando.
 
 Em troca, se uma conta trava, as outras param junto. Em cerca de um minuto o app recarrega todas.
 
