@@ -1,5 +1,9 @@
 # Versões
 
+## 0.1.6
+
+- **Medidor de RAM certo no Windows.** Ele contava várias vezes a memória que os processos do app dividem e mostrava mais do que o real. Agora soma só a memória de cada processo, como o Gerenciador de Tarefas.
+
 ## 0.1.5
 
 - **Depois de atualizar, entre de novo em cada conta, uma única vez.** Elas ficam paradas até você entrar, então não atualize no meio de um boss nem na hora de dormir. As próximas aberturas voltam a manter o login.

@@ -20,7 +20,7 @@ use windows::Win32::Foundation::CloseHandle;
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
-use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
+use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX2};
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE, PROCESS_QUERY_LIMITED_INFORMATION};
 
@@ -292,25 +292,30 @@ fn parent_pids() -> HashMap<u32, u32> {
     parents
 }
 
-fn working_set_bytes(pid: u32) -> usize {
+/// Só a memória que é do processo, o mesmo número do Gerenciador de Tarefas. A que os processos do
+/// motor web dividem entre si entraria várias vezes na soma.
+fn private_bytes(pid: u32) -> usize {
     unsafe {
         let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
             return 0;
         };
-        let mut pmc = PROCESS_MEMORY_COUNTERS::default();
-        let size = std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
-        let ok = GetProcessMemoryInfo(process, &mut pmc, size).is_ok();
-        let _ = CloseHandle(process);
-        if ok {
-            pmc.WorkingSetSize
-        } else {
-            0
+        let mut ex = PROCESS_MEMORY_COUNTERS_EX2::default();
+        let size = std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX2>() as u32;
+        let _ = GetProcessMemoryInfo(process, (&raw mut ex).cast(), size);
+        let mut bytes = ex.PrivateWorkingSetSize;
+        if bytes == 0 {
+            // O Windows 10 sem as atualizações de 2023 não informa a parte privada. Ali fica o total
+            // do processo, que passa do real.
+            let mut pmc = PROCESS_MEMORY_COUNTERS::default();
+            let size = std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+            let _ = GetProcessMemoryInfo(process, &mut pmc, size);
+            bytes = pmc.WorkingSetSize;
         }
+        let _ = CloseHandle(process);
+        bytes
     }
 }
 
-/// O total do app conta mais de uma vez a memória que os processos dividem entre si,
-/// então fica um pouco acima do real.
 pub fn read_system_stats() -> SystemStats {
     const GB: f64 = 1024.0 * 1024.0 * 1024.0;
     let mut mem = MEMORYSTATUSEX {
@@ -320,7 +325,7 @@ pub fn read_system_stats() -> SystemStats {
     let _ = unsafe { GlobalMemoryStatusEx(&mut mem) };
     let app_bytes: usize = tree_of(&parent_pids(), std::process::id())
         .into_iter()
-        .map(working_set_bytes)
+        .map(private_bytes)
         .sum();
     SystemStats {
         ram_free_gb: mem.ullAvailPhys as f64 / GB,
