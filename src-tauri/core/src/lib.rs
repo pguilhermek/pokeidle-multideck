@@ -4,6 +4,8 @@ pub mod captures;
 pub mod faints;
 pub mod forecast;
 pub mod hunts;
+pub mod logbook;
+pub mod logfile;
 pub mod parser;
 pub mod planner;
 pub mod popup;

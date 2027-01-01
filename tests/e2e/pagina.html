@@ -50,13 +50,21 @@ Revives</pre>
         <div class="ativo-nome">Casco <span class="ativo-nv"><span class="pl-lv">Nv 562</span></span></div>
         <div class="ativo-sub"><span class="tipo">ÁGUA</span> <span class="tm-selo">WATER</span> poder 12.345</div>
         <div class="pk-selos"><span>P2</span><span>IV 162</span><span>Q 1,600</span><span>N 3,704</span></div>
+        <div class="barra hp"><span>30000 / 40000</span></div>
         <div class="barra xp"><span>1.000 / 4.000 xp</span></div>
       </div>
       <div id="golpes-lista"><button data-golpe="TM WATER">TM WATER</button></div>`);
     // Um abate a cada 4 segundos, de 137.955 de XP cada um, em um nível de 15,8 milhões.
     const inicio = Date.now();
+    let contados = 0;
     setInterval(() => {
       const abates = Math.floor((Date.now() - inicio) / 4000);
+      for (; contados < abates; contados++) {
+        const linha = document.createElement("div");
+        linha.textContent = "Larvitar derrotado! +137.969 xp treinador, +137.969 xp pokemon, +1.085 ouro";
+        document.getElementById("hud-log").prepend(linha);
+        while (document.getElementById("hud-log").children.length > 6) document.getElementById("hud-log").lastChild.remove();
+      }
       document.getElementById("tr-xp-txt").textContent = `${(5 + abates * 0.8722).toFixed(2).replace(".", ",")}%`;
     }, 250);
   }

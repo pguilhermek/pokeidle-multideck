@@ -37,6 +37,10 @@ pub struct SlotTelemetry {
     pub xp_bonus: Option<XpBonus>,
     /// Quanto do nível atual o treinador já fez, de 0 a 1.
     pub trainer_progress: Option<f64>,
+    /// HP do Pokemon em campo: agora e cheio.
+    pub hp: Option<(u64, u64)>,
+    /// XP que o nível atual do Pokemon pede, do começo ao fim.
+    pub level_xp: Option<u64>,
 }
 
 /// O que o app lê de uma página do jogo: o texto, e peças que o jogo mantém prontas mesmo quando estão
@@ -79,6 +83,8 @@ pub struct PageCard {
     pub starter_z: bool,
     /// Tem o golpe ensinado que acerta vários de uma vez.
     pub area_move: bool,
+    /// "1.200 / 4.800".
+    pub hp: String,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -119,6 +125,29 @@ pub struct ActivePokemon {
     pub z_move: Option<ZMove>,
     /// Tem o golpe que acerta vários de uma vez, que o cálculo não conta.
     pub area_move: bool,
+    pub seals: Option<Seals>,
+    /// O "+5" ao lado do nome, que o cálculo não conta.
+    pub refine: u32,
+    /// A marca "▼" ao lado do nome, que o cálculo não conta.
+    pub demoralized: bool,
+}
+
+/// Os selos do cartão como o jogo os mostra. O cálculo usa o que sai deles, em `Card`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Seals {
+    pub potency: usize,
+    pub total_iv: f64,
+    pub quality: f64,
+    /// A nota "N", que os lendários não têm.
+    pub score: Option<f64>,
+    pub shiny: bool,
+    pub legendary: bool,
+}
+
+impl Seals {
+    fn card(&self) -> Card {
+        Card::new(self.potency, self.quality, self.total_iv, self.shiny, self.legendary)
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -214,7 +243,7 @@ fn find_active_pokemon(text: &str) -> ActivePokemon {
     static RE_NAME: OnceLock<Regex> = OnceLock::new();
     let re_power = RE_POWER.get_or_init(|| Regex::new(r"(?m)\bpoder [\d.]+[ \t]*$").unwrap());
     // Entre o nome e o nível podem vir o refino ("+5") e a marca de desmoralizado ("▼").
-    let re_name = RE_NAME.get_or_init(|| Regex::new(r"(?m)^(\S[^\n]*?)(?:\s*\+[\d.]+)?\s*▼?\s+Nv[ \t]*(\d+)").unwrap());
+    let re_name = RE_NAME.get_or_init(|| Regex::new(r"(?m)^(\S[^\n]*?)(?:\s*\+([\d.]+))?\s*(▼?)\s+Nv[ \t]*(\d+)").unwrap());
     let Some(power) = re_power.find(text) else {
         return Default::default();
     };
@@ -222,37 +251,53 @@ fn find_active_pokemon(text: &str) -> ActivePokemon {
         return Default::default();
     };
     let types = text[name.get(0).unwrap().end()..power.start()].split_whitespace().filter_map(type_from_label);
+    let seals = read_badges(&text[power.end()..], name[1].starts_with('✨'));
     ActivePokemon {
         name: name[1].to_string(),
-        level: name[2].parse().unwrap_or(0),
+        level: name[4].parse().unwrap_or(0),
         types: types.collect(),
-        card: read_badges(&text[power.end()..], name[1].starts_with('✨')),
+        card: seals.as_ref().map(Seals::card),
+        seals,
+        refine: name.get(2).map_or(0, |n| parse_pt_number(n.as_str()) as u32),
+        demoralized: !name[3].is_empty(),
         ..Default::default()
     }
 }
 
 /// Selos do cartão: "P2 IV 162 Q 1,600 N 3,704", juntos ou um por linha.
-fn read_badges(text: &str, shiny: bool) -> Option<Card> {
+fn read_badges(text: &str, shiny: bool) -> Option<Seals> {
     static RE: OnceLock<Regex> = OnceLock::new();
     let re = RE.get_or_init(|| {
-        Regex::new(r"^\s*P\s*([1-5])\s*IV\s*(\d{1,3})\s*Q\s*(\d{1,2}[.,]\d{1,3})(?:\s*(GLITCH))?").unwrap()
+        Regex::new(r"^\s*P\s*([1-5])\s*IV\s*(\d{1,3})\s*Q\s*(\d{1,2}[.,]\d{1,3})(?:\s*(?:(GLITCH)|N\s*(\d+[.,]\d{1,3})))?").unwrap()
     });
     let c = re.captures(text)?;
-    let quality = c[3].replace(',', ".").parse().ok().filter(|q| *q > 0.0)?;
+    let decimal = |n: &str| n.replace(',', ".").parse::<f64>().ok();
     // No lugar da nota, os lendários mostram "GLITCH".
-    Some(Card::new(c[1].parse().ok()?, quality, c[2].parse().ok()?, shiny, c.get(4).is_some()))
+    Some(Seals {
+        potency: c[1].parse().ok()?,
+        total_iv: c[2].parse().ok()?,
+        quality: decimal(&c[3]).filter(|q| *q > 0.0)?,
+        score: c.get(5).and_then(|n| decimal(n.as_str())),
+        shiny,
+        legendary: c.get(4).is_some(),
+    })
 }
 
 fn read_card(card: &PageCard) -> Option<ActivePokemon> {
     static RE_NAME: OnceLock<Regex> = OnceLock::new();
-    let re_name = RE_NAME.get_or_init(|| Regex::new(r"^(.*?)(?:\s*\+[\d.]+)?\s*▼?$").unwrap());
+    let re_name = RE_NAME.get_or_init(|| Regex::new(r"^(.*?)(?:\s*\+([\d.]+))?\s*(▼?)$").unwrap());
     let level = parse_pt_number(&card.level) as u32;
-    let name = re_name.captures(card.name.trim()).map(|c| c[1].to_string()).filter(|n| !n.is_empty() && level > 0)?;
+    let parts = re_name.captures(card.name.trim())?;
+    let name = Some(parts[1].to_string()).filter(|n| !n.is_empty() && level > 0)?;
+    let seals = read_badges(&card.badges, name.starts_with('✨'));
     let progress = card.xp.split_once('/').map_or(0.0, |(done, whole)| {
         (parse_pt_number(done) as f64 / parse_pt_number(whole).max(1) as f64).clamp(0.0, 1.0)
     });
     Some(ActivePokemon {
-        card: read_badges(&card.badges, name.starts_with('✨')),
+        card: seals.as_ref().map(Seals::card),
+        seals,
+        refine: parts.get(2).map_or(0, |n| parse_pt_number(n.as_str()) as u32),
+        demoralized: !parts[3].is_empty(),
         species: card.hint.trim().to_string(),
         name,
         level,
@@ -294,6 +339,11 @@ pub fn parse_page(slot_id: u8, page: &Page) -> SlotTelemetry {
     }
     if let Some(active) = page.card.as_ref().and_then(read_card) {
         t.active = active;
+    }
+    if let Some(card) = &page.card {
+        let bar = |text: &str| text.split_once('/').map(|(now, whole)| (parse_pt_number(now), parse_pt_number(whole))).filter(|b| b.1 > 0);
+        t.hp = bar(&card.hp);
+        t.level_xp = bar(&card.xp).map(|b| b.1);
     }
     t.xp_bonus = read_bonus(&page.bonus).or(t.xp_bonus);
     t.trainer_progress = page.trainer_xp.trim().trim_end_matches('%').replace(',', ".").parse().ok().map(|p: f64| (p / 100.0).clamp(0.0, 1.0));
@@ -387,6 +437,8 @@ pub fn parse_hud_snapshot(slot_id: u8, title: &str, body: &str) -> SlotTelemetry
         active: ActivePokemon::default(),
         xp_bonus: None,
         trainer_progress: None,
+        hp: None,
+        level_xp: None,
     };
 
     if trimmed.len() < 20 {
@@ -728,10 +780,14 @@ Revives
         let mut page = tela_normal();
         let card = page.card.as_mut().unwrap();
         (card.name, card.hint, card.z_move) = ("✨ Shiny Trovão+12▼".into(), "Charizard".into(), "FIRE".into());
+        card.hp = "1200 / 4800".into();
         let t = parse_page(1, &page);
         assert_eq!((t.active.name.as_str(), t.active.species.as_str()), ("✨ Shiny Trovão", "Charizard"));
         assert_eq!(t.active.card, Some(Card::new(2, 1.6, 162.0, true, false)));
         assert_eq!(t.active.z_move, Some(ZMove { kind: 1, starter: false }));
+        assert_eq!((t.active.refine, t.active.demoralized, t.hp, t.level_xp), (12, true, Some((1_200, 4_800)), Some(6_000_000)));
+        let seals = Seals { potency: 2, total_iv: 162.0, quality: 1.6, score: Some(3.704), shiny: true, legendary: false };
+        assert_eq!(t.active.seals, Some(seals));
     }
 
     #[test]

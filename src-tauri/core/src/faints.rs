@@ -3,6 +3,7 @@
 //! O jogo escreve cada queda no registro da hunt, mesmo no Modo Economia, mas só mantém as 6 últimas
 //! linhas. A página guarda as que passam entre uma leitura e outra (veja `PAGE_TEXT_SCRIPT`).
 use crate::watchdog::Alert;
+use serde::Deserialize;
 use std::time::{Duration, Instant};
 
 /// Em um ciclo de revive o Pokemon cai várias vezes por minuto: depois do primeiro aviso, vem um resumo.
@@ -12,6 +13,18 @@ const SUMMARY_EVERY: Duration = Duration::from_secs(300);
 const FAINTED: [&str; 3] = ["seu pokemon desmaiou", "your pokemon fainted", "tu pokemon se debilitó"];
 const TEAM_DOWN: [&str; 3] = ["time nocauteado", "team knocked out", "equipo debilitado"];
 const REVIVED: [&str; 3] = ["revive usado", "revive used", "revivir usado"];
+
+/// Uma linha do registro da hunt e quando ela apareceu, em milésimos de segundo.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct LogLine {
+    pub at: i64,
+    pub text: String,
+}
+
+/// Quedas do Pokemon, quedas do time todo e revives, nesta ordem.
+pub(crate) fn count_lines(lines: &[LogLine]) -> [u32; 3] {
+    [FAINTED, TEAM_DOWN, REVIVED].map(|phrases| lines.iter().filter(|l| phrases.iter().any(|p| l.text.starts_with(p))).count() as u32)
+}
 
 #[derive(Default)]
 pub struct FaintTracker {
@@ -28,13 +41,11 @@ fn count(n: u32, one: &str, many: &str) -> String {
 
 impl FaintTracker {
     /// Chamar em toda leitura, também sem linhas novas, para o resumo sair na hora.
-    pub fn on_lines(&mut self, lines: &[String], slot: u8, name: &str, now: Instant) -> Option<Alert> {
-        for line in lines {
-            let starts = |phrases: [&str; 3]| phrases.iter().any(|p| line.starts_with(p));
-            self.faints += u32::from(starts(FAINTED));
-            self.team_downs += u32::from(starts(TEAM_DOWN));
-            self.revives += u32::from(starts(REVIVED));
-        }
+    pub fn on_lines(&mut self, lines: &[LogLine], slot: u8, name: &str, now: Instant) -> Option<Alert> {
+        let [faints, team_downs, revives] = count_lines(lines);
+        self.faints += faints;
+        self.team_downs += team_downs;
+        self.revives += revives;
         let waiting = self.last_alert.is_some_and(|at| now.duration_since(at) < SUMMARY_EVERY);
         if self.faints == 0 && self.team_downs == 0 {
             if !waiting {
@@ -78,7 +89,7 @@ mod tests {
     use super::*;
 
     fn feed(t: &mut FaintTracker, lines: &[&str], now: Instant) -> Option<Alert> {
-        t.on_lines(&lines.iter().map(|l| l.to_string()).collect::<Vec<_>>(), 1, "Main", now)
+        t.on_lines(&lines.iter().map(|l| LogLine { at: 0, text: l.to_string() }).collect::<Vec<_>>(), 1, "Main", now)
     }
 
     fn secs(n: u64) -> Duration {

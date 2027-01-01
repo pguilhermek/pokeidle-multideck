@@ -129,6 +129,9 @@
       aberto: !$("drawerHxh").classList.contains("hidden"), explica: $("hxhInfo").innerText,
       conta1: $("drawerHxh").innerText,
     };
+    $("btnSaveHxhLog").click();
+    for (let i = 0; i < 40 && !$("hxhLogStatus").textContent; i++) await espera(250);
+    diario.registro = $("hxhLogStatus").textContent;
     state.focusedSlot = 3;
     renderAll();
     diario.hxh.conta3 = $("drawerHxh").innerText;

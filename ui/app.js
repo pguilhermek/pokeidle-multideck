@@ -711,6 +711,20 @@ function wireEvents() {
     renderHxh();
   });
 
+  $("btnSaveHxhLog").addEventListener("click", async () => {
+    const button = $("btnSaveHxhLog");
+    button.disabled = true;
+    try {
+      const { path, rows } = await invoke("save_hxh_log");
+      $("hxhLogStatus").textContent = rows
+        ? `Salvo com ${rows === 1 ? "1 linha" : `${fmtNumber(rows)} linhas`}: ${path}`
+        : "Ainda não há nada gravado. Deixe uma conta caçando por alguns minutos.";
+    } catch (e) {
+      $("hxhLogStatus").textContent = String(e);
+    }
+    button.disabled = false;
+  });
+
   $("btnDashboard").addEventListener("click", () => {
     state.drawer = state.drawer === "dashboard" ? "none" : "dashboard";
     renderAll();

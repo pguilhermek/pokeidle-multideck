@@ -1,5 +1,10 @@
 # Versões
 
+## Próxima versão
+
+- **Registro do HxH.** A cada 5 minutos de caça, o app grava uma linha por conta com o calculado e o real de cada fórmula que ele usa: XP/h, abates, Coins, XP e ouro de cada abate, tempo de cada abate, HP, XP do nível, Nota, Shield e a próxima troca de hunt. Serve para achar onde o cálculo erra e corrigir a fórmula.
+- **💾 Salvar registro em Downloads**, no fim do painel do HxH, junta tudo em um arquivo que abre no Excel. O arquivo fica só no seu computador, sem nick, senha nem apelido de Pokemon. Com 4 contas o dia inteiro, são cerca de 500 KB por dia, com limite de 16 MB.
+
 ## 0.1.6
 
 - **HxH agora tem um botão próprio**, 📈 HxH, e saiu do Painel. Ele mostra a conta em foco: qual hunt rende mais XP agora, as melhores da lista e a próxima troca.
