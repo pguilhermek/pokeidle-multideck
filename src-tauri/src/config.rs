@@ -1,4 +1,5 @@
 use pokeidle_core::hunts::History;
+use pokeidle_core::logfile::LogFiles;
 use pokeidle_core::vote::VoteRecord;
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -202,6 +203,11 @@ pub fn load_hunts() -> History {
 
 pub fn save_hunts(history: &History) -> Result<(), String> {
     write_whole(&hunts_path(), history)
+}
+
+/// Onde fica o registro do HxH.
+pub fn log_files() -> LogFiles {
+    LogFiles::new(&app_data_root())
 }
 
 fn votes_path() -> PathBuf {

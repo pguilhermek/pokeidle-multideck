@@ -57,9 +57,9 @@ pub struct Situation {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Spot {
     trainer: String,
-    hunt: String,
-    level: u32,
-    pokemon: String,
+    pub(crate) hunt: String,
+    pub(crate) level: u32,
+    pub(crate) pokemon: String,
 }
 
 impl Situation {
@@ -94,22 +94,42 @@ fn read_trainer_xp(t: &SlotTelemetry) -> Option<MeterReading> {
     Some(MeterReading { xp_bonus: bonus, xp: xp as u64, coins: None, kills: kills.round() as u64 })
 }
 
+/// Níveis com a parte já feita do próximo: 407,45 é o nível 407 com 45% da barra.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct Levels {
+    pub trainer: f64,
+    pub pokemon: f64,
+}
+
+impl Levels {
+    fn read(t: &SlotTelemetry) -> Self {
+        Levels {
+            trainer: t.level.parse().unwrap_or(0.0) + t.trainer_progress.unwrap_or(0.0),
+            pokemon: f64::from(t.active.level) + t.active.progress,
+        }
+    }
+}
+
 /// Um trecho medido, pronto para somar ao histórico.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Sample {
-    spot: Spot,
-    xp_bonus: f64,
-    secs: f64,
-    xp: u64,
-    coins: Option<i64>,
-    kills: u64,
-    away: bool,
+    pub(crate) spot: Spot,
+    pub(crate) xp_bonus: f64,
+    pub(crate) secs: f64,
+    pub(crate) xp: u64,
+    pub(crate) coins: Option<i64>,
+    pub(crate) kills: u64,
+    pub(crate) away: bool,
     pokemon_level: u32,
+    /// Níveis no começo e no fim do trecho.
+    pub(crate) from: Levels,
+    pub(crate) to: Levels,
 }
 
 struct Mark {
     spot: Spot,
     reading: MeterReading,
+    levels: Levels,
     /// Quando os totais mudaram pela última vez.
     at: Instant,
     seen: Instant,
@@ -150,7 +170,7 @@ impl HuntMeter {
         // Sem nenhum total na tela: se ele voltar logo, o que aumentou cobre o intervalo.
         let reading = reading?;
         let spot = Spot { trainer: t.trainer.clone(), hunt, level, pokemon: t.active.name.clone() };
-        let new_mark = Mark { spot, reading: reading.clone(), at: now, seen: now, away_since: None, came_back: false };
+        let new_mark = Mark { spot, reading: reading.clone(), levels: Levels::read(t), at: now, seen: now, away_since: None, came_back: false };
         let Some(mark) = &mut self.mark else {
             self.mark = Some(new_mark);
             return None;
@@ -198,6 +218,8 @@ impl HuntMeter {
             kills: reading.kills - old.kills,
             away: mark.came_back,
             pokemon_level: t.active.level,
+            from: mark.levels,
+            to: new_mark.levels,
         };
         self.mark = Some(new_mark);
         Some(sample)
@@ -642,6 +664,7 @@ mod tests {
         let sample = Sample {
             spot: Spot { trainer: "conta".into(), hunt: "Nova".into(), level: 1, pokemon: String::new() },
             xp_bonus: 0.0, secs: 1.0, xp: 1, coins: None, kills: 1, away: false, pokemon_level: 1,
+            from: Levels::default(), to: Levels::default(),
         };
         lido.add(sample, DAY + KEEP_DAYS);
         assert_eq!(lido.records.len(), 1, "o arquivo não cresce para sempre");

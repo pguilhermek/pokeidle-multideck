@@ -199,7 +199,10 @@ pub async fn install_update_now(app: AppHandle) -> Result<(), String> {
         .await
         .unwrap_or_else(|e| Err(e.to_string()));
     match result {
-        Ok(()) => app.restart(),
+        Ok(()) => {
+            crate::flush_log(&app);
+            app.restart()
+        }
         Err(reason) => {
             change(&app, |s| {
                 s.phase = Phase::Ready;
@@ -225,6 +228,7 @@ pub fn quit(app: &AppHandle) {
     if installing {
         return;
     }
+    crate::flush_log(app);
     if !install_first {
         app.exit(0);
         return;

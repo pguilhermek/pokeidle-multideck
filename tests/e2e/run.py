@@ -7,6 +7,7 @@ página local que imita o HUD e confere o que cada conta desenhou em cada fase.
     python3 tests/e2e/run.py            compila e testa
     python3 tests/e2e/run.py --rapido   usa a última cópia compilada
 """
+import csv
 import http.server
 import json
 import os
@@ -368,6 +369,20 @@ def confere(d):
     tela = hxh.get("conta1", "")
     ok("HxH mostra a hunt medida ao lado do previsto", hxh.get("aberto") and "Larvitar Nv 290 · você está aqui" in tela and "Real, medido aqui" in tela and "medido ±" in tela, repr(tela))
     ok("o i do HxH mostra a conta com os números", re.search(r"\d × [\d.]+ × 4,48 = [\d.]+M XP/h", hxh.get("explica", "")), repr(hxh.get("explica")))
+    aviso = d.get("registro") or ""
+    salvo = Path(aviso.partition(": ")[2])
+    linhas = []
+    if aviso.startswith("Salvo com") and salvo.is_file():
+        linhas = list(csv.DictReader(salvo.read_text("utf-8-sig").splitlines(), delimiter=";"))
+        salvo.unlink()
+    da_1 = [x for x in linhas if x["conta"] == "1"]
+    ok("o registro do HxH sai em Downloads, com previsto e real", bool(da_1) and all(x["hunt"] == "Larvitar" and x["pokemon"] == "Tyranitar"
+       and float(x["formula_xp_h"]) > 0 and float(x["chegada_xp_h"]) > 0 and abs(float(x["real_xp_h"]) / 360e6 - 1) < 0.1 for x in da_1), (aviso, da_1))
+    da_2 = [x for x in linhas if x["conta"] == "2"]
+    ok("o registro compara cada abate e o cartão com as fórmulas", bool(da_2) and all(x["pokemon"] == "Blastoise" and x["hp_cheio_real"] == "40000"
+       and abs(float(x["xp_abate_treinador_real"]) / float(x["xp_abate_treinador_formula"]) - 1) < 0.01 and x["ouro_abate_real"] == x["ouro_abate_formula"]
+       and abs(float(x["segundos_abate_real_mediana"].replace(",", ".")) - 4) < 0.6 for x in da_2), da_2)
+    ok("o registro não leva nick nem apelido", bool(linhas) and not any(n in str(linhas) for n in ("treinador_teste", "treinador_dois", "Casco")))
     cedo = d.get("cedo") or {}
     calculadas = [c["hunt"] for c in (cedo.get("outlook") or {}).get("ranking", [])]
     ok("calcula pelo cartão do Pokemon, sem esperar 3 hordas", "Larvitar" in calculadas and all(x["source"] == "measuring" for x in cedo["hunts"]), cedo)

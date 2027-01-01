@@ -54,7 +54,7 @@ const PAGE_TEXT_SCRIPT: &str = r##"(() => {
     if (log && noted.log !== log) {
         noted.log = log;
         new MutationObserver((changes) => {
-            for (const c of changes) for (const n of c.addedNodes) noted.lines.push(n.textContent || "");
+            for (const c of changes) for (const n of c.addedNodes) noted.lines.push({ at: Date.now(), text: n.textContent || "" });
             noted.lines.splice(0, noted.lines.length - 1000);
         }).observe(log, { childList: true });
     }
@@ -91,6 +91,7 @@ const PAGE_TEXT_SCRIPT: &str = r##"(() => {
             badges: read(".pk-selos", card),
             xp: read(".barra.xp span", card),
             z_move: read(".ativo-sub .tm-selo:not(.aoe)", card),
+            hp: read(".barra.hp span", card),
             area_move: !!card.querySelector(".ativo-sub .tm-selo.aoe"),
             starter_z: !!document.querySelector('#golpes-lista [data-golpe^="TM "]')
         }

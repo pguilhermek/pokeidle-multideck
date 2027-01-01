@@ -6,11 +6,12 @@ mod update;
 mod wiki;
 
 use alerts::{send_discord_webhook, AlertEvent};
-use config::{load_config, load_hunts, load_session, load_votes, needs_new_logins, profile_dir, save_config as persist_config, save_hunts, save_session as persist_session, save_votes,
+use config::{load_config, load_hunts, load_session, load_votes, log_files, needs_new_logins, profile_dir, save_config as persist_config, save_hunts, save_session as persist_session, save_votes,
     AppConfig, LayoutRequest, Session};
 use pokeidle_core::captures::{notices, CaptureTracker};
-use pokeidle_core::faints::FaintTracker;
+use pokeidle_core::faints::{FaintTracker, LogLine};
 use pokeidle_core::hunts::{game_day, History, HuntMeter, HuntSummary, Situation};
+use pokeidle_core::logbook::{header, Logbook, Stretch};
 use pokeidle_core::parser::{parse_page, read_hunt_list, Area, Page, SlotTelemetry};
 use pokeidle_core::planner::{Outlook, Planner};
 use pokeidle_core::vote::{VoteNotice, VoteReading, VoteTracker};
@@ -46,6 +47,9 @@ struct SharedState {
     planners: [Mutex<Plan>; 4],
     /// Última recomendação de cada conta.
     outlooks: Mutex<[Option<Outlook>; 4]>,
+    logbooks: Mutex<[Logbook; 4]>,
+    /// Uma gravação por vez no registro do HxH.
+    log_file: Mutex<()>,
     votes: Mutex<[VoteTracker; 4]>,
     captures: Mutex<[CaptureTracker; 4]>,
     faints: Mutex<[FaintTracker; 4]>,
@@ -107,7 +111,7 @@ struct RawDomSnapshot {
     /// Histórico de capturas, como o jogo o gravou.
     captures: String,
     /// Linhas que o registro da hunt mostrou desde a última leitura.
-    log: Vec<String>,
+    log: Vec<LogLine>,
     vote: Option<VoteReading>,
 }
 
@@ -122,7 +126,7 @@ fn read_slot_snapshot(app: AppHandle, state: Arc<SharedState>, slot_id: u8) {
             check_vote(&app, &state, &telemetry, snap.vote.as_ref());
             check_captures(&state, slot_id, &snap);
             check_faints(&app, &state, slot_id, &snap);
-            process_telemetry(&app, &state, telemetry, read_hunt_list(&snap.page.map));
+            process_telemetry(&app, &state, telemetry, read_hunt_list(&snap.page.map), &snap.log);
         }
     });
 }
@@ -189,7 +193,9 @@ fn today() -> i64 {
     game_day(chrono::Utc::now().timestamp())
 }
 
-fn process_telemetry(app: &AppHandle, state: &Arc<SharedState>, t: SlotTelemetry, areas: Vec<Area>) {
+fn process_telemetry(app: &AppHandle, state: &Arc<SharedState>, t: SlotTelemetry, areas: Vec<Area>, log: &[LogLine]) {
+    let slot = (t.slot_id - 1) as usize;
+    let mut done = None;
     let cfg = state.config.lock().unwrap().clone();
     {
         let mut guard = state.hunts.lock().unwrap();
@@ -198,7 +204,12 @@ fn process_telemetry(app: &AppHandle, state: &Arc<SharedState>, t: SlotTelemetry
         if let Some(day_type) = t.day_type {
             *unsaved |= history.learn_day_type(today(), day_type);
         }
-        if let Some(sample) = meters[(t.slot_id - 1) as usize].on_telemetry(&t, Instant::now()) {
+        let sample = meters[slot].on_telemetry(&t, Instant::now());
+        if let Some(now) = meters[slot].situation() {
+            let unix_secs = chrono::Utc::now().timestamp();
+            done = state.logbooks.lock().unwrap()[slot].on_reading(&t, sample.as_ref(), log, now, history, unix_secs);
+        }
+        if let Some(sample) = sample {
             history.add(sample, today());
             *unsaved = true;
         }
@@ -207,7 +218,12 @@ fn process_telemetry(app: &AppHandle, state: &Arc<SharedState>, t: SlotTelemetry
 
     let name = slot_name(&cfg, t.slot_id, &t.trainer);
     let (app_bg, state_bg, slot_id, slot) = (app.clone(), state.clone(), t.slot_id, name.clone());
-    std::thread::spawn(move || plan_hunts(&app_bg, &state_bg, slot_id, &slot));
+    std::thread::spawn(move || {
+        if let Some(stretch) = done {
+            write_log(&app_bg, &state_bg, slot_id, &stretch);
+        }
+        plan_hunts(&app_bg, &state_bg, slot_id, &slot);
+    });
     let decision = state.watchdog.lock().unwrap()[(t.slot_id - 1) as usize].on_telemetry(
         &t,
         &name,
@@ -215,6 +231,49 @@ fn process_telemetry(app: &AppHandle, state: &Arc<SharedState>, t: SlotTelemetry
         Instant::now(),
     );
     apply_decision(app, &cfg, t.slot_id, decision);
+}
+
+/// Grava uma linha do registro do HxH. Simula a luta, então não chamar na leitura da página.
+fn write_log(app: &AppHandle, state: &SharedState, slot_id: u8, stretch: &Stretch) {
+    let when = |secs| {
+        let time = chrono::DateTime::from_timestamp(secs, 0).unwrap_or_default();
+        time.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M:%S").to_string()
+    };
+    let row = stretch.row(&app.package_info().version.to_string(), slot_id, when);
+    let _one = state.log_file.lock().unwrap();
+    if let Err(e) = log_files().append(&header(), &row) {
+        eprintln!("Registro do HxH: {e}");
+    }
+}
+
+/// Grava o que cada conta fez desde a última linha.
+pub(crate) fn flush_log(app: &AppHandle) {
+    let state = app.state::<Arc<SharedState>>();
+    for slot_id in 1..=4u8 {
+        let open = state.logbooks.lock().unwrap()[(slot_id - 1) as usize].close();
+        if let Some(stretch) = open {
+            write_log(app, &state, slot_id, &stretch);
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct SavedLog {
+    path: String,
+    rows: usize,
+}
+
+/// Salva o registro do HxH em Downloads, para a pessoa enviar a quem quiser. O app não envia nada.
+#[tauri::command]
+async fn save_hxh_log(app: AppHandle) -> Result<SavedLog, String> {
+    flush_log(&app);
+    let dir = app.path().download_dir().ok().filter(|d| d.is_dir()).or_else(|| app.path().home_dir().ok());
+    let dir = dir.ok_or("Não achei a pasta Downloads.")?;
+    let path = dir.join(format!("registro-hxh-{}.csv", chrono::Local::now().format("%Y-%m-%d-%Hh%M")));
+    let state = app.state::<Arc<SharedState>>();
+    let _one = state.log_file.lock().unwrap();
+    let rows = log_files().export(&path).map_err(|e| format!("Não consegui salvar em {}: {e}", dir.display()))?;
+    Ok(SavedLog { path: path.display().to_string(), rows })
 }
 
 /// Refaz as contas do HxH de uma conta, fora da leitura da página, e avisa se a hora da troca chegou.
@@ -238,6 +297,7 @@ fn plan_hunts(app: &AppHandle, state: &Arc<SharedState>, slot_id: u8, name: &str
         emit_alert(app, &cfg, slot_id, "info", &format!("{} ({name})", notice.title), &format!("Slot {slot_id} ({name}): {}", notice.text));
     }
     plan.made_at = Some((Instant::now(), situation));
+    state.logbooks.lock().unwrap()[slot].on_outlook(&outlook);
     state.outlooks.lock().unwrap()[slot] = Some(outlook);
     let _ = app.emit_to("shell", "hunts-updated", slot_id);
 }
@@ -632,6 +692,8 @@ async fn start_slot(
     }
     state.watchdog.lock().unwrap()[(slot_id - 1) as usize] = watchdog;
     state.hunts.lock().unwrap().meters[(slot_id - 1) as usize] = HuntMeter::default();
+    flush_log(&app);
+    state.logbooks.lock().unwrap()[(slot_id - 1) as usize] = Logbook::default();
     *state.planners[(slot_id - 1) as usize].lock().unwrap() = Plan::default();
     state.outlooks.lock().unwrap()[(slot_id - 1) as usize] = None;
     {
@@ -797,6 +859,8 @@ pub fn run() {
         hunts: Mutex::new(HuntTracker { meters: Default::default(), history: load_hunts(), unsaved: false }),
         planners: Default::default(),
         outlooks: Default::default(),
+        logbooks: Mutex::default(),
+        log_file: Mutex::new(()),
         votes: Mutex::new(load_votes().map(VoteTracker::new)),
         captures: Mutex::default(),
         faints: Mutex::default(),
@@ -820,6 +884,7 @@ pub fn run() {
             platform_features,
             save_config,
             get_hunts,
+            save_hxh_log,
             get_session,
             save_session,
             update::update_status,

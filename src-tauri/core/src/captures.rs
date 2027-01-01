@@ -113,14 +113,25 @@ impl Capture {
     /// `nota-pokemon.mjs`. Um Pokemon evoluído nunca vale menos que o anterior mais 0,1 por evolução.
     fn nota(&self) -> Option<f64> {
         let (quality, potency, ivs) = (self.quality?, self.potencia?, self.ivs?.all().map(f64::from));
-        let of = |name: &str| Some(nota(species(name)?.base_stats(), ivs, quality, potency, self.shiny));
-        let own = of(&self.nome)?;
-        let name = self.nome.trim_start_matches(|c: char| !c.is_alphanumeric()).trim_start_matches("Shiny ");
-        let earlier = std::iter::successors(earlier_form(name), |n| earlier_form(n)).zip(1..);
-        let floors = earlier.filter_map(|(form, steps)| Some((of(form)? + f64::from(steps) * 0.1).min(10.0)));
-        let best = floors.fold(own, f64::max);
-        Some(thousandths(best))
+        nota_of(&self.nome, ivs, quality, potency, self.shiny)
     }
+}
+
+fn nota_of(shown_name: &str, ivs: [f64; 6], quality: f64, potency: u32, shiny: bool) -> Option<f64> {
+    let of = |name: &str| Some(nota(species(name)?.base_stats(), ivs, quality, potency, shiny));
+    let own = of(shown_name)?;
+    let name = shown_name.trim_start_matches(|c: char| !c.is_alphanumeric()).trim_start_matches("Shiny ");
+    let earlier = std::iter::successors(earlier_form(name), |n| earlier_form(n)).zip(1..);
+    let floors = earlier.filter_map(|(form, steps)| Some((of(form)? + f64::from(steps) * 0.1).min(10.0)));
+    let best = floors.fold(own, f64::max);
+    Some(thousandths(best))
+}
+
+/// A Nota de um Pokemon de que só se sabe a soma dos IVs: ela é repartida por igual, como o jogo faz.
+pub(crate) fn nota_from_total_iv(name: &str, total_iv: f64, quality: f64, potency: u32, shiny: bool) -> Option<f64> {
+    let total = total_iv as u32;
+    let ivs = std::array::from_fn(|i| f64::from(total / 6 + u32::from((i as u32) < total % 6)));
+    nota_of(name, ivs, quality, potency, shiny)
 }
 
 /// De qual espécie cada uma evolui, uma por linha: evoluído;anterior. Vem dos dados públicos da PokeAPI.

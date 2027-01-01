@@ -139,6 +139,7 @@ No Linux, as contas só dividem o jogo com o WebKitGTK 2.52 ou mais novo. O 2.50
 - **Tudo fica no seu computador**, em uma pasta do seu usuário:
   - Windows: `%APPDATA%\PokeIdleMulti`
   - Linux: `~/.local/share/pokeidle-multideck`
+- **O registro do HxH também fica só aí.** São números das hunts, com "1" a "4" no lugar do nick, e no máximo 16 MB. Ele só sai do computador se você salvar e mandar para alguém.
 - **O app não coleta nem envia dados para o autor.** Ele consulta o GitHub para saber se há versão nova. Também abre o pokeidle.io, os sites dos links em que você clica, a Twitch ou o Kick quando você usa as lives, e o Discord quando você configura um webhook. Esses sites têm as próprias regras de privacidade.
 - **Não compartilhe essa pasta.** Ela contém as suas sessões e o webhook. Apagar a pasta remove os logins e as configurações.
 
@@ -214,6 +215,15 @@ As fórmulas são do próprio jogo. As de dano, atributos e tempo dos golpes est
 **Para conhecer as hunts, o app precisa ver o Mapa.** O nível de cada uma só aparece dentro do jogo. Abra o Mapa em modo **Lista**, uma vez em cada região, e espere uns 10 segundos em cada uma. Ele guarda os níveis para todas as contas, e só sugere hunts que o seu nível já libera.
 
 **O cálculo é uma estimativa**, com margem perto de ±8% em uma hunt onde a conta nunca foi. Em 7 hunts medidas em contas de verdade, ele errou 4% em média e 11% no pior caso. O gasto com poções segue quanto HP o seu Pokemon deve perder em cada hunt. O app avisa quando um golpe de lá pode tirar boa parte do HP, mas quem confirma é o teste.
+
+**Para conferir o cálculo**, o botão **💾 Salvar registro em Downloads**, no fim do painel do HxH, gera uma planilha com o previsto e o real de cada 5 minutos de caça:
+
+- `formula_`: só o que o cartão do Pokemon diz, sem correção.
+- `chegada_`: o que o HxH dizia quando você chegou na hunt. `chegada_abates_ja_medidos` em 0 quer dizer que a conta nunca tinha medido aquela hunt.
+- `hxh_`: o que ele dizia no começo daqueles 5 minutos, já corrigido pelas medidas.
+- `real_`: o que aconteceu.
+- As outras colunas em pares, terminadas em `_formula` e `_real`, comparam cada parte do cálculo: XP, ouro e segundos de cada abate, HP cheio, XP do nível e Nota.
+- `troca_`: a próxima troca de hunt que o app previa. As linhas seguintes mostram se ela se confirmou.
 
 **O app nunca troca de hunt.** Quem troca é você, no jogo. Se for seguir a recomendação, desligue a Melhor hunt do jogo, para ela não desfazer a sua escolha.
 </details>

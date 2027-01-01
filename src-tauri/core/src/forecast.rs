@@ -74,6 +74,11 @@ pub fn type_from_label(label: &str) -> Option<Type> {
     TYPES.iter().position(|(code, name)| code.to_lowercase() == label || name.to_lowercase() == label)
 }
 
+/// Nome em português.
+pub fn type_name(kind: Type) -> &'static str {
+    TYPES[kind].1
+}
+
 #[derive(Debug, Clone, PartialEq)]
 struct Move {
     kind: Type,
@@ -348,10 +353,15 @@ impl Fighter {
         self.scale * SIMULATED_KILLS as f64 * 3600.0 / now
     }
 
+    /// HP cheio na luta.
+    pub fn max_hp(&self, day_type: Option<Type>) -> f64 {
+        12.0 * self.base_stat(self.me.hp, day_type) * self.card.hp_power
+    }
+
     /// O quanto ele apanha em uma hunt em que faz `kills_h` abates por hora.
     pub fn toll(&self, ground: &Ground, kills_h: f64) -> Toll {
         let me = &self.me;
-        let hp = 12.0 * self.base_stat(me.hp, ground.day_type) * self.card.hp_power;
+        let hp = self.max_hp(ground.day_type);
         // Andando até o próximo selvagem ele não apanha.
         let hits = (3600.0 / kills_h - WALK_SECS).max(0.0) / WILD_BETWEEN_MOVES_SECS;
         let mut toll = Toll::default();
@@ -408,10 +418,15 @@ pub fn total_xp(level: f64) -> f64 {
     (50.0 / 3.0 * (level.powi(3) - 6.0 * level.powi(2) + 17.0 * level - 12.0)).max(0.0)
 }
 
+/// Coins que cada abate paga na hora.
+pub fn gold_per_kill(level: u32) -> f64 {
+    let exponent = (6000.0_f64 / 36.0).ln() / 5000.0_f64.ln();
+    (36.0 * f64::from(level).powf(exponent)).round()
+}
+
 /// Coins por abate, em média: o que cai direto e o que se vende dos drops.
 pub fn coins_per_kill(level: u32) -> f64 {
-    let exponent = (6000.0_f64 / 36.0).ln() / 5000.0_f64.ln();
-    (36.0 * f64::from(level).powf(exponent)).round() * 1.15
+    gold_per_kill(level) * 1.15
 }
 
 #[cfg(test)]
