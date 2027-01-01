@@ -113,8 +113,16 @@
     await invoke("poll_now");
     await fase("conta_2_desligada", 4000);
     diario.hunts = (await invoke("get_hunts", { slotId: 1, trainer: "treinador_teste" })).hunts;
+    const telaDaWiki = async () => (await window.__TAURI__.webview.getAllWebviews()).some((w) => w.label === "wiki");
+    state.drawer = "wiki";
+    renderAll();
+    await passo("abrir a wiki", syncLayoutToBackend());
+    diario.wikiAberta = await telaDaWiki();
     state.drawer = "dashboard";
     renderAll();
+    await passo("fechar a wiki", syncLayoutToBackend());
+    await espera(500);
+    diario.wikiFechada = !(await telaDaWiki());
     diario.huntsNaTela = $("huntsList").innerText;
     state.focusedSlot = 3;
     renderAll();

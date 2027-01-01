@@ -38,13 +38,20 @@ pub enum InstallOutcome {
 
 /// Leitura somente de texto: nunca altera a página nem simula cliques.
 ///
-/// A lista do Mapa vai à parte porque fica no fim da página, depois do chat.
-const PAGE_TEXT_SCRIPT: &str = r#"(() => {
+/// A lista do Mapa vai à parte porque fica no fim da página, depois do chat. O voto disponível é
+/// só uma marca no botão, sem texto.
+const PAGE_TEXT_SCRIPT: &str = r##"(() => {
     const text = document.body ? document.body.innerText || "" : "";
+    const vote = document.querySelector("#app:not(.hidden) #btn-votar");
     const map = text.search(/^pokemon\s+nível\s+tipo$/im);
     return JSON.stringify({
         title: document.title || "",
         body: text.slice(0, 6000),
+        vote: vote && {
+            nick: document.querySelector("#tr-nick")?.textContent || "",
+            open: vote.classList.contains("tem-voto"),
+            wait: document.querySelector("#vt-corpo .vt-estado.esperando")?.textContent || ""
+        },
         map: map < 0 ? "" : text.slice(map, map + 30000)
     });
-})()"#;
+})()"##;

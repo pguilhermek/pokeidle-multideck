@@ -4,7 +4,7 @@ const { listen } = window.__TAURI__.event;
 const state = {
   layout: "1x1",
   focusedSlot: 1,
-  drawer: "none", // "none" | "dashboard" | "lives"
+  drawer: "none", // "none" | "dashboard" | "lives" | "wiki"
   settingsOpen: false,
   renameModalOpen: false,
   updateModalOpen: false,
@@ -13,6 +13,7 @@ const state = {
   privacyMode: false,
   allMuted: false,
   livesLoaded: false,
+  wikiOpen: false,
   livesMuted: true,
   livesUrl: "https://www.twitch.tv/directory/all",
   slots: [1, 2, 3, 4].map((id) => ({
@@ -92,6 +93,21 @@ async function syncLayoutToBackend() {
     });
   } catch (e) {
     console.error("update_layout error:", e);
+  }
+  await syncWiki();
+}
+
+// Trocar de painel fecha a Wiki, para ela não gastar memória escondida.
+async function syncWiki() {
+  const open = state.drawer === "wiki";
+  if (open === state.wikiOpen) return;
+  state.wikiOpen = open;
+  $("wikiStatus").textContent = "Abrindo a Wiki…";
+  try {
+    await invoke("sync_wiki");
+  } catch (e) {
+    state.wikiOpen = !open;
+    $("wikiStatus").textContent = `Não deu para abrir a Wiki: ${e}`;
   }
 }
 
@@ -411,12 +427,14 @@ function renderDrawersAndButtons() {
   });
   $("btnDashboard").classList.toggle("active", state.drawer === "dashboard");
   $("btnLives").classList.toggle("active", state.drawer === "lives");
+  $("btnWiki").classList.toggle("active", state.drawer === "wiki");
   $("btnPrivacy").classList.toggle("active", state.privacyMode);
   $("btnSettings").classList.toggle("active", state.settingsOpen);
   document.body.classList.toggle("privacy-mode", state.privacyMode);
 
   $("drawerDashboard").classList.toggle("hidden", state.drawer !== "dashboard");
   $("drawerLives").classList.toggle("hidden", state.drawer !== "lives");
+  $("drawerWiki").classList.toggle("hidden", state.drawer !== "wiki");
   $("livesPlaceholder").classList.toggle("hidden", state.livesLoaded);
   $("settingsOverlay").classList.toggle("hidden", !state.settingsOpen);
   $("btnLiveMute").textContent = state.livesMuted ? "🔇" : "🔊";
@@ -507,6 +525,7 @@ async function loadSettingsForm() {
   $("cfgAlertConflict").checked = cfg.alert_conflict;
   $("cfgAlertDisconnect").checked = cfg.alert_disconnect;
   $("cfgAlertBetterHunt").checked = cfg.alert_better_hunt;
+  $("cfgAlertVote").checked = cfg.alert_vote;
   $("cfgAutoReloadStuck").checked = cfg.auto_reload_stuck;
   $("cfgDesktopNotif").checked = cfg.desktop_notifications;
   $("cfgIdleMinutes").value = cfg.idle_alert_minutes;
@@ -527,6 +546,7 @@ async function saveSettingsForm() {
     alert_conflict: $("cfgAlertConflict").checked,
     alert_disconnect: $("cfgAlertDisconnect").checked,
     alert_better_hunt: $("cfgAlertBetterHunt").checked,
+    alert_vote: $("cfgAlertVote").checked,
     auto_reload_stuck: $("cfgAutoReloadStuck").checked,
     desktop_notifications: $("cfgDesktopNotif").checked,
     idle_alert_minutes: Math.max(1, Math.min(60, parseInt($("cfgIdleMinutes").value, 10) || 5)),
@@ -559,6 +579,18 @@ function wireEvents() {
     renderAll();
     syncLayoutToBackend();
   });
+
+  $("btnWiki").addEventListener("click", () => {
+    state.drawer = state.drawer === "wiki" ? "none" : "wiki";
+    renderAll();
+    syncLayoutToBackend();
+  });
+  $("btnCloseWiki").addEventListener("click", () => {
+    state.drawer = "none";
+    renderAll();
+    syncLayoutToBackend();
+  });
+  $("btnWikiReload").addEventListener("click", () => invoke("reload_wiki"));
 
   $("btnLives").addEventListener("click", () => {
     state.drawer = state.drawer === "lives" ? "none" : "lives";

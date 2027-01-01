@@ -35,6 +35,7 @@ Inspirado em ferramentas que aparecem em lives de streamers.
 - **Volta como estava.** Ao abrir, religa as contas que estavam ligadas.
 - **Atualização dentro do app.** Baixa em segundo plano e só instala quando você mandar.
 - **Lives.** Twitch ou Kick em um painel lateral.
+- **Wiki.** A Wiki do próprio jogo em um painel lateral, com busca em todos os capítulos, sem sair da hunt.
 - **Modo privacidade.** Esconde os nomes das contas na interface do app, útil para quem transmite.
 
 ## Regras do jogo
@@ -105,8 +106,11 @@ No Linux, o sistema pede a senha do computador. Quem tem a versão 0.1.0 precisa
 | Hunt não voltou | Uma conta que estava caçando foi reaberta e, em 2 minutos, não voltou para a hunt. |
 | Suprimentos baixos | Menos de 5 poções, 10 Pokébolas ou 5 revives. |
 | Outra hunt rende mais | Uma hunt medida ou calculada com o mesmo Pokemon rende mais que a atual, além da margem de erro. O app só recomenda, não troca. |
+| Votação liberada | A conta já pode votar no IdleHub.io, o voto que rende diamantes. Um aviso por vez, para cada conta. O app não vota. |
 
-Os tempos e quantidades de produção parada e suprimentos podem ser mudados em **⚙️ Configurações**. Lá também dá para desligar o recarregamento automático e os avisos de conexão e de hunt.
+Os tempos e quantidades de produção parada e suprimentos podem ser mudados em **⚙️ Configurações**. Lá também dá para desligar o recarregamento automático e os avisos de conexão, de hunt e de votação.
+
+Para o lembrete da votação acertar a hora, abra o **Vote & Ganhe** do jogo uma vez em cada conta: é ali que aparece quanto falta para o próximo voto. Sem isso, o app avisa quando o jogo marca o voto como disponível ou, no máximo, um dia depois.
 
 ![Tela de configurações, com opções de desempenho, alertas e Discord](docs/imagens/configuracoes.png)
 
@@ -209,7 +213,7 @@ As fórmulas são do próprio jogo. As de dano, atributos e tempo dos golpes est
 
 O app é feito em Rust com [Tauri](https://tauri.app/). Em vez de trazer um navegador inteiro junto, ele usa o que já existe no sistema: WebView2 no Windows e WebKitGTK no Linux. Por isso os instaladores têm entre 2 e 4 MB.
 
-A cada 10 segundos, ele lê o texto visível de cada conta e tira dali os números do painel e os alertas. Se o jogo mudar a tela, essa leitura pode precisar de ajuste.
+A cada 10 segundos, ele lê o texto visível de cada conta, e a marca de voto disponível, e tira dali os números do painel e os alertas. Se o jogo mudar a tela, essa leitura pode precisar de ajuste.
 
 Quer rodar a partir do código, testar ou contribuir? Veja o [guia de desenvolvimento](CONTRIBUTING.md). As mudanças de cada versão estão no [histórico](CHANGELOG.md).
 
