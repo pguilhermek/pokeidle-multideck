@@ -50,7 +50,7 @@ class Pagina(http.server.BaseHTTPRequestHandler):
                     and all(any(p["conta"] == c and p["tipo"] in ("chat", "chat-bloqueado") for p in popups) for c in mandadas):
                 mandadas.add(q["conta"])
                 corpo = b"popups"
-        elif url.path in ("/aba", "/login"):
+        elif url.path in ("/aba", "/login", "/rajada"):
             corpo = (AQUI / "popup.html").read_bytes()
         self.responde(corpo)
 
@@ -94,6 +94,16 @@ def compila():
     shutil.copy(TAURI / "target" / "debug" / ("pokeidle-multideck.exe" if WINDOWS else "pokeidle-multideck"), APP)
     # Sem isto, o próximo `cargo build` normal reaproveitaria a cópia de teste.
     os.utime(TAURI / "tauri.conf.json")
+
+
+def clica_no_meio_da_tela():
+    """Um clique de verdade do mouse, na conta que ocupa a janela. Só na máquina de teste do GitHub."""
+    if WINDOWS and os.environ.get("CI"):
+        import ctypes
+        u = ctypes.windll.user32
+        u.SetCursorPos(u.GetSystemMetrics(0) // 2, u.GetSystemMetrics(1) // 2)
+        u.mouse_event(2, 0, 0, 0, 0)
+        u.mouse_event(4, 0, 0, 0, 0)
 
 
 def diagnostica(pid):
@@ -173,7 +183,7 @@ def roda():
     env = {**os.environ, ("APPDATA" if WINDOWS else "XDG_DATA_HOME"): str(dados)}
     app = subprocess.Popen([str(APP)], env=env)
     diario, reaberto, segunda, comeco = {}, False, None, time.time()
-    passo, avanco = None, comeco
+    passo, avanco, clicou = None, comeco, False
     try:
         while time.time() - comeco < LIMITE_S and app.poll() is None and not diario.get("fim"):
             time.sleep(0.3)
@@ -187,6 +197,9 @@ def roda():
                 break
             if "quatro_na_tela" in diario.get("fases", {}):
                 conflito.set()
+            if diario.get("passo") == "clique" and not clicou:
+                clicou = True
+                clica_no_meio_da_tela()
             if diario.get("passo") == "popups":
                 abrir_popups.set()
             if "na_bandeja" in diario.get("fases", {}) and not reaberto:
@@ -292,7 +305,8 @@ def confere(d):
         if conta != "2":
             ok(f"conta {conta}: fechar o chat no X avisa a página", "chat-fechou" in z)
         ok(f"conta {conta}: janelas não alcançam os comandos do app", all(p.get("comando") == "negado" for p in (aba, login)), (aba.get("comando"), login.get("comando")))
-        print(f"        conta {conta}: picture-in-picture de documento: {z.get('pip', {}).get('existe')}")
+        ok(f"conta {conta}: pedidos ao mesmo tempo não travam o app", "rajada" in z)
+    print("        chat solto do jogo no Chrome:", [p for p in popups if p["tipo"] == "pip"])
     j = d.get("janelas") or {}
     ok("páginas que se fecham levam a janela junto", len(j.get("abertas", [])) == 3, j)
     ok("título da janela mostra a conta", sorted(j.get("titulos", [])) == [f"chat-solto · Conta {n}" for n in (1, 2, 3)], j)

@@ -92,10 +92,13 @@
       for (let i = 0; i < 40 && (await soltas()).length !== quantas; i++) await espera(250);
       return (await soltas()).map((w) => w.label);
     };
+    diario.passo = "clique";
+    await grava();
+    await espera(4000);
     diario.passo = "popups";
     await grava();
     // Cada leitura abre no máximo uma janela por conta; a pausa dá tempo de a anterior abrir.
-    for (let i = 0; i < 14; i++) {
+    for (let i = 0; i < 16; i++) {
       await espera(1500);
       await invoke("poll_now");
     }

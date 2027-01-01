@@ -47,14 +47,16 @@ Revives</pre>
   // Pop-ups: o app lê o título da página a cada ciclo, e o motor web trata essa leitura como um
   // gesto da pessoa. É o que permite abrir janelas aqui sem ninguém para clicar.
   document.cookie = `login=conta${conta}`;
-  let proximoPopup = 0; // 1 aba, 2 login, 3 chat: um por leitura, como uma pessoa clicando
+  let proximoPopup = 0; // 1 aba, 2 login, 3 chat, 4 rajada: um por leitura, como uma pessoa clicando
   const avisa = (dados) => navigator.sendBeacon(`/popup?conta=${conta}&dados=${encodeURIComponent(JSON.stringify(dados))}`);
   Object.defineProperty(document, "title", { get() {
     const vez = proximoPopup;
-    if (vez) proximoPopup = vez < 3 ? vez + 1 : 0;
+    if (vez) proximoPopup = vez < 4 ? vez + 1 : 0;
     if (vez) avisa({ tipo: `pedido-${vez}` });
     if (vez === 1) window.open(`/aba?conta=${conta}`, "_blank", "noopener");
     if (vez === 2) window.open(`/login?conta=${conta}`, "login", "popup=yes,width=500,height=600");
+    // Um site com anúncios pede várias de uma vez. Algumas podem ser recusadas, mas nada pode travar.
+    if (vez === 4) for (const n of [1, 2, 3]) window.open(`/rajada?conta=${conta}`, `rajada${n}`, "popup=yes,width=400,height=300");
     if (vez === 3) {
       // Como o chat solto do jogo: janela em branco, montada pela própria página.
       const chat = window.open("", "chat", "popup=yes,width=440,height=680");
@@ -68,10 +70,22 @@ Revives</pre>
       } else {
         avisa({ tipo: "chat-bloqueado" });
       }
-      avisa({ tipo: "pip", existe: "documentPictureInPicture" in window });
     }
     return "PokeIdle";
   } });
+  // No Windows, o chat solto do jogo usa este recurso do Chrome, que exige um clique de verdade.
+  addEventListener("click", async () => {
+    if (!("documentPictureInPicture" in window)) return avisa({ tipo: "pip", existe: false });
+    try {
+      const w = await documentPictureInPicture.requestWindow({ width: 440, height: 680 });
+      w.document.body.append("chat");
+      await new Promise((r) => setTimeout(r, 1000));
+      avisa({ tipo: "pip", existe: true, largura: w.innerWidth, texto: w.document.body.innerText });
+      w.close();
+    } catch (e) {
+      avisa({ tipo: "pip", existe: true, erro: String(e) });
+    }
+  });
   addEventListener("message", (e) => avisa({ tipo: "recado", texto: e.data }));
 
   const x = c.getContext("2d");

@@ -11,7 +11,7 @@ use std::{fs, path::Path};
 const BLOQUEIAM: [&str; 3] = [".add_child(", "WebviewWindowBuilder::new(", "webview_ops.lock("];
 
 /// `run` monta a janela na inicialização. `open_requested_window` responde a um pop-up, fora de
-/// qualquer comando; o teste e2e abre pop-ups no Windows e confere que o app não congela.
+/// qualquer comando e só se nenhuma outra WebView estiver sendo criada; o teste e2e abre pop-ups no Windows e confere que o app não congela.
 const PERMITIDAS: [&str; 2] = ["run", "open_requested_window"];
 
 fn funcoes_perigosas(source: &str) -> Vec<String> {
