@@ -1,5 +1,9 @@
 # Versões
 
+## Próxima versão
+
+- **Lembrete da votação**: o app avisa, conta por conta, quando o voto do Vote & Ganhe libera. Ele só avisa, quem vota é você. Dá para desligar em ⚙️ Configurações.
+
 ## 0.1.4
 
 - **O HxH calcula assim que a conta entra na hunt**, sem esperar 3 hordas. A força do Pokemon agora sai do cartão dele: nível, IV, qualidade e potência. Em 7 hunts medidas em contas de verdade, o cálculo errou 4% em média e 9% no pior caso.

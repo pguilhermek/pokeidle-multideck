@@ -1,5 +1,6 @@
 <!doctype html><meta charset="utf-8"><title>PokeIdle</title>
 <canvas id="c" width="400" height="200"></canvas>
+<div id="app"><span id="tr-nick">treinador_teste</span><button id="btn-votar">Votar</button></div>
 <pre id="hud">treinador_teste
 Nv 407
 EQUIPE
@@ -44,6 +45,8 @@ Revives</pre>
       + "POKEMON\nNÍVEL\nTIPO\nAncient Pupitar\nNv 150\nROCK\nGROUND\nCAÇAR\n▸\nTyranitar\nNv 900\nROCK\nDARK\nCAÇAR\n▸";
     document.body.append(depois);
   }
+  // A conta 4 entra com o voto disponível. Como no jogo, a marca só chega depois.
+  if (conta === "4") setTimeout(() => document.getElementById("btn-votar").classList.add("tem-voto"), 1000);
   const x = c.getContext("2d");
   let quadros = 0, batidas = 0;
   (function desenha() {
