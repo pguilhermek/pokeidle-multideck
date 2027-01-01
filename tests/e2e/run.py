@@ -356,7 +356,9 @@ def confere(d):
     tela = d.get("conselhoNaTela", "")
     ok("painel calcula a hunt vista no Mapa", "Ancient Pupitar Nv 150" in tela and "calculado ±" in tela and "Tyranitar Nv 900" not in tela, repr(tela))
     ok("avisa uma vez que outra hunt rende mais", [conselho in a["texto"] for a in alertas if a["conta"] == 3] == [True])
-    falsos = [a for a in alertas if a["conta"] not in (2, 3)]
+    votos = [a["conta"] for a in alertas if "já pode votar" in a["texto"]]
+    ok("lembra uma vez da votação, só na conta liberada", votos == [4], votos)
+    falsos = [a for a in alertas if a["conta"] not in (2, 3) and "já pode votar" not in a["texto"]]
     ok("nenhum alerta falso nas outras contas", not falsos, falsos or "")
     ok("páginas recebem 'reduzir movimento'", bool(sinais) and sinais[-1][5] == "true")
     if WINDOWS:

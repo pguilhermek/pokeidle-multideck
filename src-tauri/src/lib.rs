@@ -5,10 +5,11 @@ mod popups;
 mod update;
 
 use alerts::{send_discord_webhook, AlertEvent};
-use config::{load_config, load_hunts, load_session, needs_new_logins, profile_dir, save_config as persist_config, save_hunts, save_session as persist_session,
+use config::{load_config, load_hunts, load_session, load_votes, needs_new_logins, profile_dir, save_config as persist_config, save_hunts, save_session as persist_session, save_votes,
     AppConfig, LayoutRequest, Session};
 use pokeidle_core::hunts::{game_day, History, HuntMeter, HuntSummary, Outlook};
 use pokeidle_core::parser::{parse_hud_snapshot, read_hunt_list, Area, SlotTelemetry};
+use pokeidle_core::vote::{VoteNotice, VoteReading, VoteTracker};
 use pokeidle_core::watchdog::{Decision, WatchdogSettings, WatchdogSlot};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -35,6 +36,7 @@ struct SharedState {
     active_slots: Mutex<[bool; 4]>,
     watchdog: Mutex<[WatchdogSlot; 4]>,
     hunts: Mutex<HuntTracker>,
+    votes: Mutex<[VoteTracker; 4]>,
     quitting: Mutex<bool>,
     in_tray: Mutex<bool>,
     /// Preferência "Eco RAM" de cada conta, aplicada quando ela está na tela.
@@ -83,6 +85,7 @@ struct RawDomSnapshot {
     title: String,
     body: String,
     map: String,
+    vote: Option<VoteReading>,
 }
 
 /// Lê o texto da página, sem alterar nada nela, e passa pelo parser e pelo watchdog.
@@ -93,6 +96,7 @@ fn read_slot_snapshot(app: AppHandle, state: Arc<SharedState>, slot_id: u8) {
     platform::read_page_text(&wv, move |json| {
         if let Ok(snap) = serde_json::from_str::<RawDomSnapshot>(&json) {
             let telemetry = parse_hud_snapshot(slot_id, &snap.title, &snap.body);
+            check_vote(&app, &state, &telemetry, snap.vote.as_ref());
             process_telemetry(&app, &state, telemetry, read_hunt_list(&snap.map));
         }
     });
@@ -215,6 +219,31 @@ fn restart_frozen_process(app: &AppHandle, state: &Arc<SharedState>, slot_id: u8
             let _ = wv.reload();
         }
     });
+}
+
+/// Avisa quando o voto da conta libera. Votar é sempre com a pessoa.
+fn check_vote(app: &AppHandle, state: &Arc<SharedState>, t: &SlotTelemetry, reading: Option<&VoteReading>) {
+    let cfg = state.config.lock().unwrap().clone();
+    let in_game = !(t.is_login || t.is_blank || t.is_conflict || t.is_reconnecting);
+    let notice = {
+        let mut votes = state.votes.lock().unwrap();
+        let tracker = &mut votes[(t.slot_id - 1) as usize];
+        let before = tracker.record.clone();
+        let now = chrono::Utc::now().timestamp();
+        let notice = tracker.on_reading(reading.filter(|_| in_game), cfg.alert_vote, now);
+        if tracker.record != before {
+            let _ = save_votes(&votes.each_ref().map(|v| v.record.clone()));
+        }
+        notice
+    };
+    let Some(notice) = notice else { return };
+    let name = slot_name(&cfg, t.slot_id, reading.map_or("", |r| &r.nick));
+    let detail = match notice {
+        VoteNotice::Open => "já pode votar no IdleHub.io",
+        VoteNotice::ProbablyOpen => "já deve poder votar no IdleHub.io, porque passou um dia desde a última conferência",
+    };
+    let msg = format!("Slot {} ({name}) {detail}. Abra o Vote & Ganhe no jogo.", t.slot_id);
+    emit_alert(app, &cfg, t.slot_id, "info", &format!("💎 Votação liberada ({name})"), &msg);
 }
 
 /// Pede uma leitura de cada conta ativa e trata as que pararam de responder.
@@ -518,6 +547,10 @@ async fn start_slot(
     }
     state.watchdog.lock().unwrap()[(slot_id - 1) as usize] = watchdog;
     state.hunts.lock().unwrap().meters[(slot_id - 1) as usize] = HuntMeter::default();
+    {
+        let vote = &mut state.votes.lock().unwrap()[(slot_id - 1) as usize];
+        *vote = VoteTracker::new(vote.record.clone());
+    }
 
     let layout = state.layout.lock().unwrap().clone();
     apply_layout_internal(&app, &layout);
@@ -673,6 +706,7 @@ pub fn run() {
             WatchdogSlot::default(),
         ]),
         hunts: Mutex::new(HuntTracker { meters: Default::default(), history: load_hunts(), unsaved: false }),
+        votes: Mutex::new(load_votes().map(VoteTracker::new)),
         quitting: Mutex::new(false),
         in_tray: Mutex::new(false),
         eco: Mutex::new([false; 4]),

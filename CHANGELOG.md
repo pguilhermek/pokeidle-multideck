@@ -7,6 +7,7 @@
 - **Se uma conta trava, as outras param junto.** Em cerca de um minuto, o app encerra a página travada e recarrega todas. Antes, no Linux, uma página travada de vez não voltava.
 - **Pop-ups e abas novas abrem, como no navegador.** Votação, Tracker, termos, vínculo de contas, pagamento, Discord e o chat solto do jogo agora abrem em uma janela do app, já com o login da conta que pediu. Antes, o clique não fazia nada.
 - O título dessas janelas mostra o site e o número da conta. Links e logins das Lives também funcionam.
+- **Lembrete da votação**: o app avisa, conta por conta, quando o voto do Vote & Ganhe libera. Ele só avisa, quem vota é você. Dá para desligar em ⚙️ Configurações.
 
 ## 0.1.4
 
