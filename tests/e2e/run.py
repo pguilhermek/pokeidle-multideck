@@ -149,6 +149,31 @@ def processos_de_pagina(pid):
     return sum(nome.startswith("WebKitWebProces") and do_app(p) for p, (_, nome) in pais.items())
 
 
+def escuta_avisos():
+    """No Linux, guarda os avisos que o app manda ao sistema, mesmo sem ninguém para mostrá-los."""
+    if WINDOWS or not shutil.which("dbus-monitor"):
+        return None
+    arquivo = open(SAIDA / "avisos.txt", "w+b")
+    filtro = "interface='org.freedesktop.Notifications',member='Notify'"
+    return subprocess.Popen(["dbus-monitor", "--session", filtro], stdout=arquivo, stderr=subprocess.DEVNULL), arquivo
+
+
+def avisos_do_sistema(escuta):
+    if WINDOWS:
+        ps = ("[void][Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime];"
+              "[Console]::OutputEncoding = [Text.Encoding]::UTF8;"
+              "[Windows.UI.Notifications.ToastNotificationManager]::History.GetHistory('PokeIdle MultiDeck') | ForEach-Object { $_.Content.GetXml() }")
+        r = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, timeout=30)
+        return (r.stdout + r.stderr).decode("utf-8", "replace")
+    if not escuta:
+        return None
+    monitor, arquivo = escuta
+    monitor.terminate()
+    monitor.wait()
+    arquivo.seek(0)
+    return arquivo.read().decode("utf-8", "replace")
+
+
 def memoria_privada_mb(pid):
     """O que o contador do próprio Windows diz do app e dos processos que ele abriu."""
     ps = ("$m = @{}; Get-CimInstance Win32_PerfRawData_PerfProc_Process | ForEach-Object { $m[[int]$_.IDProcess] = $_.WorkingSetPrivate }; "
@@ -199,7 +224,7 @@ def roda():
     arquivo = pasta / "config.json"
     # De propósito, um arquivo de versão antiga: sem as opções novas.
     arquivo.write_text(json.dumps({
-        "minimize_to_tray": True, "poll_seconds": 5, "start_muted": True, "desktop_notifications": False,
+        "minimize_to_tray": True, "poll_seconds": 5, "start_muted": True, "desktop_notifications": True,
         "discord_webhook_url": WEBHOOK, "nicknames": ["Principal", "", "", ""],
     }), "utf-8")
     # A conta 3 já caçou 5 horas em cada uma de duas hunts hoje. O dia seguinte também entra porque o
@@ -217,6 +242,7 @@ def roda():
     (pasta / "profiles" / "slot-1").mkdir(parents=True)
     env = {**os.environ, ("APPDATA" if WINDOWS else "XDG_DATA_HOME"): str(dados),
            "MULTIDECK_GAME_URL": f"http://127.0.0.1:{servidor.server_port}/"}
+    escuta = escuta_avisos()
     app = subprocess.Popen([str(APP)], env=env)
     diario, diario_extra, reaberto, segunda, comeco = {}, {}, False, None, time.time()
     passo, avanco = None, comeco
@@ -239,6 +265,7 @@ def roda():
                 if "paginas" not in diario_extra:
                     diario_extra["paginas"] = processos_de_pagina(app.pid)
                     if WINDOWS:
+                        diario_extra["avisos"] = avisos_do_sistema(None)
                         diario_extra["memoria"] = (diario["sistema"]["appRamMb"], memoria_privada_mb(app.pid))
             if diario.get("passo") == "popups":
                 abrir_popups.set()
@@ -266,6 +293,8 @@ def roda():
             if p and p.poll() is None:
                 p.kill()
                 p.wait()
+        if escuta:
+            diario["avisos"] = avisos_do_sistema(escuta)
         shutil.rmtree(dados, ignore_errors=True)
     return diario
 
@@ -381,6 +410,16 @@ def confere(d):
     ok("avisa uma vez que outra hunt rende mais", [conselho in a["texto"] for a in alertas if a["conta"] == 3] == [True])
     votos = [a["conta"] for a in alertas if "já pode votar" in a["texto"]]
     ok("lembra uma vez da votação, só na conta liberada", votos == [4], votos)
+    quedas = [a for a in alertas if "1 queda, 1 revive usado" in a["texto"]]
+    ok("avisa uma vez a queda que já sumiu da tela", [a["conta"] for a in quedas] == [2], quedas)
+    avisos = d.get("avisos")
+    if avisos is None:
+        print("  pulou avisos do sistema  (falta o dbus-monitor)")
+    else:
+        ok("captura shiny tem aviso próprio", "SHINY! Conta 2 · treinador_teste capturou Shiny Larvitar" in avisos, "" if "SHINY" in avisos else avisos[-3000:])
+        ok("captura comum avisa com os dados do jogo", "Conta 2 · treinador_teste capturou Charizard" in avisos
+           and "P2 · IV 162 · Q 1,600 · N 3,704" in avisos)
+        ok("captura antiga não vira aviso", "Antigo" not in avisos)
     falsos = [a for a in alertas if a["conta"] not in (2, 3) and "já pode votar" not in a["texto"]]
     ok("nenhum alerta falso nas outras contas", not falsos, falsos or "")
     ok("Wiki abre no painel e fecha ao trocar de painel", d.get("wikiAberta") is True and d.get("wikiFechada") is True)

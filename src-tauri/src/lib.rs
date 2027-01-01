@@ -8,6 +8,8 @@ mod wiki;
 use alerts::{send_discord_webhook, AlertEvent};
 use config::{load_config, load_hunts, load_session, load_votes, needs_new_logins, profile_dir, save_config as persist_config, save_hunts, save_session as persist_session, save_votes,
     AppConfig, LayoutRequest, Session};
+use pokeidle_core::captures::{notices, CaptureTracker};
+use pokeidle_core::faints::FaintTracker;
 use pokeidle_core::hunts::{game_day, History, HuntMeter, HuntSummary, Situation};
 use pokeidle_core::parser::{parse_page, read_hunt_list, Area, Page, SlotTelemetry};
 use pokeidle_core::planner::{Outlook, Planner};
@@ -45,6 +47,8 @@ struct SharedState {
     /// Última recomendação de cada conta.
     outlooks: Mutex<[Option<Outlook>; 4]>,
     votes: Mutex<[VoteTracker; 4]>,
+    captures: Mutex<[CaptureTracker; 4]>,
+    faints: Mutex<[FaintTracker; 4]>,
     quitting: Mutex<bool>,
     in_tray: Mutex<bool>,
     /// Preferência "Eco RAM" de cada conta, aplicada quando ela está na tela.
@@ -99,6 +103,11 @@ fn open_account(app: &AppHandle) -> Option<Webview> {
 struct RawDomSnapshot {
     #[serde(flatten)]
     page: Page,
+    nick: String,
+    /// Histórico de capturas, como o jogo o gravou.
+    captures: String,
+    /// Linhas que o registro da hunt mostrou desde a última leitura.
+    log: Vec<String>,
     vote: Option<VoteReading>,
 }
 
@@ -111,6 +120,8 @@ fn read_slot_snapshot(app: AppHandle, state: Arc<SharedState>, slot_id: u8) {
         if let Ok(snap) = serde_json::from_str::<RawDomSnapshot>(&json) {
             let telemetry = parse_page(slot_id, &snap.page);
             check_vote(&app, &state, &telemetry, snap.vote.as_ref());
+            check_captures(&state, slot_id, &snap);
+            check_faints(&app, &state, slot_id, &snap);
             process_telemetry(&app, &state, telemetry, read_hunt_list(&snap.page.map));
         }
     });
@@ -121,7 +132,7 @@ fn emit_alert(app: &AppHandle, cfg: &AppConfig, slot_id: u8, level: &str, title:
     let _ = app.emit_to("shell", "slot-alert", &ev);
 
     if cfg.desktop_notifications {
-        platform::notify(title, msg);
+        platform::notify(title, msg, false);
     }
 
     if !cfg.discord_webhook_url.trim().is_empty() {
@@ -145,9 +156,10 @@ fn watchdog_settings(cfg: &AppConfig) -> WatchdogSettings {
         alert_disconnect: cfg.alert_disconnect,
         auto_reload_stuck: cfg.auto_reload_stuck,
         idle_alert_minutes: cfg.idle_alert_minutes,
-        min_potions: cfg.min_potions,
-        min_pokeballs: cfg.min_pokeballs,
-        min_revives: cfg.min_revives,
+        // Para o watchdog, mínimo 0 é alerta desligado.
+        min_potions: if cfg.alert_potions { cfg.min_potions } else { 0 },
+        min_pokeballs: if cfg.alert_pokeballs { cfg.min_pokeballs } else { 0 },
+        min_revives: if cfg.alert_revives { cfg.min_revives } else { 0 },
     }
 }
 
@@ -279,6 +291,33 @@ fn check_vote(app: &AppHandle, state: &Arc<SharedState>, t: &SlotTelemetry, read
     };
     let msg = format!("Slot {} ({name}) {detail}. Abra o Vote & Ganhe no jogo.", t.slot_id);
     emit_alert(app, &cfg, t.slot_id, "info", &format!("💎 Votação liberada ({name})"), &msg);
+}
+
+/// Uma notificação do sistema para cada captura. Não vai para a lista de alertas nem para o Discord,
+/// porque esconderia os alertas que pedem alguma ação.
+fn check_captures(state: &Arc<SharedState>, slot_id: u8, snap: &RawDomSnapshot) {
+    // Lê mesmo com o aviso desligado, para ligar depois não mostrar capturas antigas.
+    let new = state.captures.lock().unwrap()[(slot_id - 1) as usize].on_reading(&snap.captures);
+    let cfg = state.config.lock().unwrap().clone();
+    if !(cfg.notify_captures && cfg.desktop_notifications) {
+        return;
+    }
+    let account = match slot_name(&cfg, slot_id, &snap.nick) {
+        name if name == format!("Slot {slot_id}") => format!("Conta {slot_id}"),
+        name => format!("Conta {slot_id} · {name}"),
+    };
+    for n in notices(&account, &new) {
+        platform::notify(&n.title, &n.body, !n.shiny);
+    }
+}
+
+fn check_faints(app: &AppHandle, state: &Arc<SharedState>, slot_id: u8, snap: &RawDomSnapshot) {
+    let cfg = state.config.lock().unwrap().clone();
+    let name = slot_name(&cfg, slot_id, &snap.nick);
+    let alert = state.faints.lock().unwrap()[(slot_id - 1) as usize].on_lines(&snap.log, slot_id, &name, Instant::now());
+    if let Some(a) = alert.filter(|_| cfg.alert_faint) {
+        emit_alert(app, &cfg, slot_id, a.level, &a.title, &a.message);
+    }
 }
 
 /// Pede uma leitura de cada conta ativa e trata as que pararam de responder.
@@ -599,6 +638,8 @@ async fn start_slot(
         let vote = &mut state.votes.lock().unwrap()[(slot_id - 1) as usize];
         *vote = VoteTracker::new(vote.record.clone());
     }
+    state.captures.lock().unwrap()[(slot_id - 1) as usize] = CaptureTracker::new(chrono::Utc::now().timestamp_millis());
+    state.faints.lock().unwrap()[(slot_id - 1) as usize] = FaintTracker::default();
 
     let layout = state.layout.lock().unwrap().clone();
     apply_layout_internal(&app, &layout);
@@ -725,7 +766,7 @@ async fn test_webhook(url: String) -> Result<(), String> {
     send_discord_webhook(
         &url,
         "✅ PokeIdle MultiDeck conectado!",
-        "Os alertas de produção parada, queda de conexão, conta aberta em outro lugar e suprimentos baixos estão configurados corretamente.",
+        "Os alertas de produção parada, queda de conexão, conta aberta em outro lugar e Pokemon caído estão configurados corretamente.",
         0x9333EA,
     )
     .await
@@ -757,6 +798,8 @@ pub fn run() {
         planners: Default::default(),
         outlooks: Default::default(),
         votes: Mutex::new(load_votes().map(VoteTracker::new)),
+        captures: Mutex::default(),
+        faints: Mutex::default(),
         quitting: Mutex::new(false),
         in_tray: Mutex::new(false),
         eco: Mutex::new([false; 4]),

@@ -806,8 +806,14 @@ html, body {
   color: var(--muted);
 }
 
-.triple-fields input {
+.triple-fields input[type="number"] {
   width: 100%;
+}
+
+.triple-fields .check-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .webhook-row {

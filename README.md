@@ -104,11 +104,13 @@ No Linux, o sistema pede a senha do computador. Quem tem a versão 0.1.0 precisa
 | Página recarregada | A página ficou travada por 60 segundos e o app a recarregou, junto com as outras contas que pararam com ela. |
 | Produção parada | A conta está há 5 minutos sem ganhar XP. |
 | Hunt não voltou | Uma conta que estava caçando foi reaberta e, em 2 minutos, não voltou para a hunt. |
-| Suprimentos baixos | Menos de 5 poções, 10 Pokébolas ou 5 revives. |
+| Pokemon caiu | O Pokemon em campo ou o time todo caiu, com ou sem revive. Se ele continua caindo, vem um resumo a cada 5 minutos, com as quedas e os revives gastos. |
+| Captura | Cada Pokemon capturado, com conta, nível, P, IV, Q, N e se é shiny. Aparece mesmo com os avisos do jogo desligados, só como notificação do sistema, e some sozinha. |
+| Suprimentos baixos | Menos de 5 poções, 10 Pokébolas ou 5 revives. Vêm desligados, e cada um tem a própria opção. |
 | Outra hunt rende mais | Uma hunt medida ou calculada com o mesmo Pokemon rende mais que a atual, além da margem de erro. O app só recomenda, não troca. |
 | Votação liberada | A conta já pode votar no IdleHub.io, o voto que rende diamantes. Um aviso por vez, para cada conta. O app não vota. |
 
-Os tempos e quantidades de produção parada e suprimentos podem ser mudados em **⚙️ Configurações**. Lá também dá para desligar o recarregamento automático e os avisos de conexão, de hunt e de votação.
+Os tempos e quantidades de produção parada e suprimentos podem ser mudados em **⚙️ Configurações**. Lá também dá para desligar o recarregamento automático e os avisos de conexão, de quedas, de capturas, de hunt e de votação.
 
 Para o lembrete da votação acertar a hora, abra o **Vote & Ganhe** do jogo uma vez em cada conta: é ali que aparece quanto falta para o próximo voto. Sem isso, o app avisa quando o jogo marca o voto como disponível ou, no máximo, um dia depois.
 

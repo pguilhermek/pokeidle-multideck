@@ -181,7 +181,12 @@ pub fn read_page_text(wv: &Webview, done: impl FnOnce(String) + Send + 'static) 
     });
 }
 
-fn send_notification(title: &str, body: &str) -> Result<(), glib::Error> {
+fn send_notification(title: &str, body: &str, passing: bool) -> Result<(), glib::Error> {
+    let mut hints = HashMap::<String, Variant>::new();
+    if passing {
+        hints.insert("transient".into(), true.into());
+        hints.insert("suppress-sound".into(), true.into());
+    }
     let args = glib::Variant::from((
         "PokeIdle MultiDeck",
         0u32,
@@ -190,8 +195,8 @@ fn send_notification(title: &str, body: &str) -> Result<(), glib::Error> {
         // O corpo aceita marcação HTML, e o texto pode trazer nomes vindos do jogo.
         markup_escape_text(body).as_str(),
         Vec::<String>::new(),
-        HashMap::<String, Variant>::new(),
-        -1i32,
+        hints,
+        if passing { 6000i32 } else { -1 },
     ));
     gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE)?.call_sync(
         Some("org.freedesktop.Notifications"),
@@ -207,10 +212,11 @@ fn send_notification(title: &str, body: &str) -> Result<(), glib::Error> {
     Ok(())
 }
 
-pub fn notify(title: &str, body: &str) {
+/// `passing`: some sozinha, sem som e sem ficar guardada na central de notificações.
+pub fn notify(title: &str, body: &str, passing: bool) {
     let (title, body) = (title.to_string(), body.to_string());
     std::thread::spawn(move || {
-        if let Err(e) = send_notification(&title, &body) {
+        if let Err(e) = send_notification(&title, &body, passing) {
             eprintln!("Não foi possível mostrar a notificação: {e}");
         }
     });
