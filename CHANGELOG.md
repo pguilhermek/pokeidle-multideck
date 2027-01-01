@@ -1,6 +1,6 @@
 # Versões
 
-## Próxima versão
+## 0.1.5
 
 - **Depois de atualizar, entre de novo em cada conta, uma única vez.** Elas ficam paradas até você entrar, então não atualize no meio de um boss nem na hora de dormir. As próximas aberturas voltam a manter o login.
 - **Menos memória com várias contas.** As contas agora dividem o mesmo jogo, como no multi do site. Com 4 contas na tela de login, no Linux, o app passou de 1,8 GB para entre 1,1 e 1,35 GB. No Linux, precisa do WebKitGTK 2.52 ou mais novo. No Ubuntu 22.04, o gasto continua o mesmo.
