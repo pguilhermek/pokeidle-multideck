@@ -27,6 +27,8 @@ WINDOWS = os.name == "nt"
 APP = SAIDA / ("app-teste.exe" if WINDOWS else "app-teste")
 LIMITE_S = 150
 SEM_AVANCO_S = 45
+# A primeira abertura do motor web em uma máquina recém-criada pode passar de 45 s.
+ABERTURA_S = 120
 DIAGNOSTICO = SAIDA / "diagnostico"
 WEBHOOK = "http://127.0.0.1:9/webhook-antigo"
 
@@ -161,8 +163,11 @@ def roda():
             except (OSError, ValueError):
                 pass  # o app estava gravando
             if diario.get("passo") != passo:
+                if passo is None:
+                    print(f"o app levou {time.time() - comeco:.0f} s para abrir", flush=True)
+                    comeco = time.time()
                 passo, avanco = diario.get("passo"), time.time()
-            elif time.time() - avanco > SEM_AVANCO_S:
+            elif time.time() - avanco > (ABERTURA_S if passo is None else SEM_AVANCO_S):
                 break
             if "quatro_na_tela" in diario.get("fases", {}):
                 conflito.set()
@@ -271,6 +276,7 @@ def confere(d):
     ok("lembra uma vez da votação, só na conta liberada", votos == [4], votos)
     falsos = [a for a in alertas if a["conta"] not in (2, 3) and "já pode votar" not in a["texto"]]
     ok("nenhum alerta falso nas outras contas", not falsos, falsos or "")
+    ok("Wiki abre no painel e fecha ao trocar de painel", d.get("wikiAberta") is True and d.get("wikiFechada") is True)
     ok("páginas recebem 'reduzir movimento'", bool(sinais) and sinais[-1][5] == "true")
     if WINDOWS:
         limite = sinais[-1][6] / 2**20 if sinais else 0

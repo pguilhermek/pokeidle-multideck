@@ -34,6 +34,7 @@ Inspirado em ferramentas que aparecem em lives de streamers.
 - **Volta como estava.** Ao abrir, religa as contas que estavam ligadas.
 - **Atualização dentro do app.** Baixa em segundo plano e só instala quando você mandar.
 - **Lives.** Twitch ou Kick em um painel lateral.
+- **Wiki.** A Wiki do próprio jogo em um painel lateral, com busca em todos os capítulos, sem sair da hunt.
 - **Modo privacidade.** Esconde os nomes das contas na interface do app, útil para quem transmite.
 
 ## Regras do jogo
