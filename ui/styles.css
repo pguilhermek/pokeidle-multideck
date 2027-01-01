@@ -360,6 +360,18 @@ html, body {
   filter: brightness(1.12);
 }
 
+/* Em janela estreita, os botões do topo ficam só com o ícone para nenhum sair da tela */
+@media (max-width: 1230px) {
+  .tool-btn span { display: none; }
+}
+@media (max-width: 1080px) {
+  .brand-name { display: none; }
+}
+@media (max-width: 980px) {
+  .slot-pill:not(.focused) { min-width: 0; }
+  .slot-pill:not(.focused) .slot-label { display: none; }
+}
+
 /* SIDE DRAWER */
 .side-drawer {
   width: var(--drawer-w);
@@ -591,6 +603,11 @@ html, body {
 .hunt-source.calculated { color: var(--amber); }
 .hunt-source.measured { color: var(--green); }
 .hunt-group { margin-top: 4px; }
+
+/* Mesma largura de DRAWER_W em wiki.rs */
+.wiki-drawer {
+  width: 460px;
+}
 
 /* LIVES DRAWER */
 .lives-chrome {

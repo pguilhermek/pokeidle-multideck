@@ -8,6 +8,8 @@
 - **Pop-ups e abas novas abrem, como no navegador.** Votação, Tracker, termos, vínculo de contas, pagamento, Discord e o chat solto do jogo agora abrem em uma janela do app, já com o login da conta que pediu. Antes, o clique não fazia nada.
 - O título dessas janelas mostra o site e o número da conta. Links e logins das Lives também funcionam.
 - **Lembrete da votação**: o app avisa, conta por conta, quando o voto do Vote & Ganhe libera. Ele só avisa, quem vota é você. Dá para desligar em ⚙️ Configurações.
+- **Botão Wiki**: a Wiki do próprio jogo em um painel ao lado das contas, com busca dentro de todos os capítulos. Ela vem direto do site, então acompanha as atualizações do jogo. Os números que o jogo só mostra depois do login aparecem como "?".
+- Em janela estreita, os botões do topo mostram só o ícone, em vez de sair da tela.
 
 ## 0.1.4
 
