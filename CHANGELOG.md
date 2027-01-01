@@ -1,6 +1,6 @@
 # Versões
 
-## Próxima versão
+## 0.1.6
 
 - **Medidor de RAM certo no Windows.** Ele contava várias vezes a memória que os processos do app dividem e mostrava mais do que o real. Agora soma só a memória de cada processo, como o Gerenciador de Tarefas.
 
