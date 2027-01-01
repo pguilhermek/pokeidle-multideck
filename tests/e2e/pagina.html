@@ -68,26 +68,13 @@ Revives</pre>
         pedaco.textContent = "chat";
         chat.document.body.append(pedaco);
         chat.addEventListener("pagehide", () => avisa({ tipo: "chat-fechou" }));
-        setTimeout(() => avisa({ tipo: "chat", largura: chat.innerWidth, texto: chat.document.body.innerText }), 2000);
+        setTimeout(() => avisa({ tipo: "chat", largura: chat.innerWidth, texto: chat.document.body.innerText, pip: "documentPictureInPicture" in window }), 2000);
       } else {
         avisa({ tipo: "chat-bloqueado" });
       }
     }
     return "PokeIdle";
   } });
-  // No Windows, o chat solto do jogo usa este recurso do Chrome, que exige um clique de verdade.
-  addEventListener("click", async () => {
-    if (!("documentPictureInPicture" in window)) return avisa({ tipo: "pip", existe: false });
-    try {
-      const w = await documentPictureInPicture.requestWindow({ width: 440, height: 680 });
-      w.document.body.append("chat");
-      await new Promise((r) => setTimeout(r, 1000));
-      avisa({ tipo: "pip", existe: true, largura: w.innerWidth, texto: w.document.body.innerText });
-      w.close();
-    } catch (e) {
-      avisa({ tipo: "pip", existe: true, erro: String(e) });
-    }
-  });
   addEventListener("message", (e) => avisa({ tipo: "recado", texto: e.data }));
 
   // A conta 4 entra com o voto disponível. Como no jogo, a marca só chega depois.
