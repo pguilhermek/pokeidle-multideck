@@ -21,7 +21,7 @@ const STALE_SECS: i64 = 300;
 /// Entre dois abates com mais tempo que isto, a conta parou de caçar.
 const MAX_BETWEEN_KILLS_MS: i64 = 60_000;
 
-const COLUMNS: [&str; 83] = [
+const COLUMNS: [&str; 85] = [
     "versao", "inicio", "fim", "conta", "hunt", "hunt_nivel", "selvagens_diferentes",
     "pokemon", "p", "iv", "q", "shiny", "lendario", "refino", "desmoralizado", "z_move", "z_do_inicial", "golpe_de_area",
     "bonus_xp_treinador", "bonus_xp_pokemon", "tipo_do_dia",
@@ -29,6 +29,8 @@ const COLUMNS: [&str; 83] = [
     "segundos", "abates", "xp", "coins", "abates_lidos_em",
     // Rendimento por hora.
     "real_abates_h", "real_xp_h", "real_coins_h",
+    // O "/h" que o jogo mostra, da sessão inteira: pode misturar hunts.
+    "sessao_do_jogo_abates_h", "sessao_do_jogo_xp_h",
     "formula_abates_h", "formula_xp_h",
     "chegada_abates_h", "chegada_xp_h", "chegada_coins_h", "chegada_pokemon_nivel", "chegada_abates_ja_medidos",
     "hxh_abates_h", "hxh_xp_h", "hxh_coins_h", "hxh_pokemon_nivel", "hxh_abates_ja_medidos",
@@ -169,6 +171,8 @@ struct Shown {
     max_hp: Option<u64>,
     level_xp: Option<u64>,
     shielded: Option<bool>,
+    /// Abates e XP por hora da sessão do jogo, quando o quadro dela está aberto.
+    session: Option<(u64, u64)>,
 }
 
 /// Um trecho de caça que vai virar uma linha.
@@ -266,7 +270,8 @@ impl Logbook {
         let open = self.open.as_mut()?;
         open.end = unix_secs;
         if now.active.name == open.conditions.active.name {
-            open.shown = Shown { level: now.active.level, trainer_level: now.trainer_level, max_hp: t.hp.map(|h| h.1), level_xp: t.level_xp, shielded: t.shielded };
+            open.shown = Shown { level: now.active.level, trainer_level: now.trainer_level, max_hp: t.hp.map(|h| h.1), level_xp: t.level_xp, shielded: t.shielded,
+                session: t.xp_visible.then_some((t.kills_per_hour, t.xp_per_hour)) };
         }
         open.to = sample.to;
         open.secs += sample.secs;
@@ -375,6 +380,7 @@ impl Stretch {
             number(self.secs, 0), self.kills.to_string(), self.xp.to_string(), coins(self.coins as f64),
             if c.session_open { "sessao" } else { "barra_de_xp" }.into(),
             number(per_hour(self.kills as f64), 1), number(per_hour(self.xp as f64), 0), coins(per_hour(self.coins as f64)),
+            optional(shown.session.map(|s| s.0 as f64), 0), optional(shown.session.map(|s| s.1 as f64), 0),
             optional(formula, 1), optional(formula.map(|k| k * trainer_xp), 0),
             arrival_kills, arrival_xp, arrival_coins, arrival_level, arrival_known,
             hxh_kills, hxh_xp, hxh_coins, hxh_level, hxh_known,
@@ -449,7 +455,7 @@ mod tests {
         fn le_linhas(&mut self, secs: i64, lines: Vec<LogLine>) {
             self.secs += secs;
             self.page.body = format!(
-                "nick_secreto\nNv 564\nSESSÃO\nXP\n+348,3%\n1:00\nXP TREINADOR\n{}\n1/h\nLUCRO LÍQUIDO\n-{}\n1/h\nABATES\n{}\n1/h\n",
+                "nick_secreto\nNv 564\nSESSÃO\nXP\n+348,3%\n1:00\nXP TREINADOR\n{}\n98.765/h\nLUCRO LÍQUIDO\n-{}\n1/h\nABATES\n{}\n700/h\n",
                 self.xp as u64, self.kills * 7, self.kills
             );
             let t = parse_page(1, &self.page);
@@ -501,6 +507,7 @@ mod tests {
         assert_eq!((l["p"], l["iv"], l["q"], l["n_real"], l["refino"]), ("2", "162", "1,600", "3,704", "5"));
         assert_eq!((l["tipo_do_dia"], l["shield_real"], l["bonus_xp_treinador"]), ("Veneno", "sim", "348,3"));
         assert_eq!((l["real_abates_h"], l["real_coins_h"], l["abates_lidos_em"]), ("720,0", "-5040", "sessao"));
+        assert_eq!((l["sessao_do_jogo_abates_h"], l["sessao_do_jogo_xp_h"]), ("700", "98765"));
         assert_eq!((l["pokemon_nivel_inicio"], l["treinador_nivel_fim"]), ("562,5000", "564,1000"));
         // O que o jogo conta de cada abate, ao lado da fórmula de cada coisa.
         assert_eq!((l["abates_no_registro_do_jogo"], l["xp_abate_treinador_real"], l["xp_abate_treinador_formula"]), ("60", "137970", "137969"));

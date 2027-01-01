@@ -221,7 +221,8 @@ As fórmulas são do próprio jogo. As de dano, atributos e tempo dos golpes est
 - `formula_`: só o que o cartão do Pokemon diz, sem correção.
 - `chegada_`: o que o HxH dizia quando você chegou na hunt. `chegada_abates_ja_medidos` em 0 quer dizer que a conta nunca tinha medido aquela hunt.
 - `hxh_`: o que ele dizia no começo daqueles 5 minutos, já corrigido pelas medidas.
-- `real_`: o que aconteceu.
+- `real_`: o que aconteceu só naqueles 5 minutos.
+- `sessao_do_jogo_`: o número por hora que o jogo mostra, da sessão inteira.
 - As outras colunas em pares, terminadas em `_formula` e `_real`, comparam cada parte do cálculo: XP, ouro e segundos de cada abate, HP cheio, XP do nível e Nota.
 - `troca_`: a próxima troca de hunt que o app previa. As linhas seguintes mostram se ela se confirmou.
 
