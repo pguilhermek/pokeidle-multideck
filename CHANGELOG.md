@@ -1,9 +1,9 @@
 # Versões
 
-## Próxima versão
+## 0.1.8
 
 - **Contas com um Pokemon igual trocam de hunt no mesmo nível.** Com a mesma espécie, o mesmo cartão e os mesmos golpes, as contas agora somam o que cada uma mediu. Antes, com poucos minutos de caça, a sorte de cada conta empurrava a troca para um lado: dois Charizards iguais recebiam Nv 935 e Nv 978. O XP/h de agora continua seguindo a própria conta.
-- **A próxima troca para de mudar de lugar.** O cálculo agora usa até 4 horas de caça no mesmo ritmo, e não só a última, então a sorte de alguns abates pesa menos. Em uma noite de verdade, a hunt da próxima troca de uma conta mudou 21 vezes. Com as mesmas medidas e a conta nova, nenhuma.
+- **A próxima troca para de mudar de lugar.** O cálculo agora usa até 4 horas de caça no mesmo ritmo, e não só a última, então a sorte de alguns abates pesa menos. Em uma noite de verdade, a hunt da próxima troca de uma conta mudou 21 vezes. Com as mesmas medidas e o cálculo novo, nenhuma.
 - **Hunts empatadas não pagam troca.** O HxH não manda mais ir de uma hunt para outra que rende quase o mesmo em todos os níveis.
 - **Fim do alarme falso ao abrir o app.** Abates que chegavam juntos pareciam um Pokemon muito mais forte, e o HxH podia mandar para uma hunt alta demais. Agora são precisas 3 hordas para desmentir o cartão, e o aviso de troca só sai se a recomendação se mantém por um minuto.
 - A próxima troca mostra a faixa de níveis em que ela pode cair, e o que fazer para diminuir a dúvida.
