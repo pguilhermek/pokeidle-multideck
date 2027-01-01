@@ -4,7 +4,7 @@
 //! mostra não serve: a sessão não zera na troca, então ele mistura todas as hunts que passaram por ela.
 //! Com o quadro da sessão fechado, os abates saem do XP do treinador, que o jogo mostra sempre.
 //! O cálculo das hunts e a recomendação ficam em `planner`.
-use crate::forecast::{is_shielded, species, total_xp, xp_per_kill, Species, Type};
+use crate::forecast::{is_shielded, species, total_xp, xp_per_kill, Card, Species, Type, ZMove};
 use crate::parser::{ActivePokemon, Area, MeterReading, Place, SlotTelemetry, XpBonus};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -29,6 +29,11 @@ const USUAL_SPREAD: f64 = 0.10;
 const MAX_KILLS_PER_SEC: f64 = 0.5;
 /// Abates que podem aparecer juntos em uma leitura só.
 const BURST: f64 = 5.0;
+/// Quanto de caça entra na medida que corrige o cálculo. O Pokemon muda de nível e de golpes, então o que
+/// ele rendia horas atrás não mostra o que ele rende agora.
+const RECENT_SECS: f64 = 3_600.0;
+/// A medida recente anda em pedaços deste tamanho.
+const BLOCK_SECS: f64 = 300.0;
 
 /// O dia do jogo vira às 18h de Brasília (21h UTC), quando muda a tipagem mais forte.
 pub fn game_day(unix_secs: i64) -> i64 {
@@ -56,7 +61,7 @@ pub struct Situation {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Spot {
-    trainer: String,
+    pub(crate) trainer: String,
     pub(crate) hunt: String,
     pub(crate) level: u32,
     pub(crate) pokemon: String,
@@ -120,7 +125,9 @@ pub struct Sample {
     pub(crate) coins: Option<i64>,
     pub(crate) kills: u64,
     pub(crate) away: bool,
-    pokemon_level: u32,
+    pub(crate) pokemon_level: u32,
+    /// A força do Pokemon mudou: o que ele rendia antes não vale mais.
+    pub(crate) stronger: bool,
     /// Níveis no começo e no fim do trecho.
     pub(crate) from: Levels,
     pub(crate) to: Levels,
@@ -138,11 +145,30 @@ struct Mark {
     came_back: bool,
 }
 
+/// O que muda a força do Pokemon sem ser o nível.
+#[derive(Debug, Clone, PartialEq)]
+struct Build {
+    card: Card,
+    z_move: Option<ZMove>,
+    area_move: bool,
+    refine: u32,
+    demoralized: bool,
+}
+
+impl Build {
+    fn read(active: &ActivePokemon) -> Option<Self> {
+        let ActivePokemon { card, z_move, area_move, refine, demoralized, .. } = *active;
+        Some(Build { card: card?, z_move, area_move, refine, demoralized })
+    }
+}
+
 /// Acompanha uma conta e devolve um trecho sempre que os totais aumentam.
 #[derive(Default)]
 pub struct HuntMeter {
     mark: Option<Mark>,
     situation: Option<Situation>,
+    /// Última força lida de cada Pokemon de cada treinador, e se ela mudou desde o último trecho dele.
+    builds: HashMap<(String, String), (Build, bool)>,
 }
 
 impl HuntMeter {
@@ -152,6 +178,11 @@ impl HuntMeter {
             return None;
         }
         self.situation = Situation::read(t).or_else(|| self.situation.take());
+        if let Some(build) = Build::read(&t.active) {
+            let (last, changed) = self.builds.entry((t.trainer.clone(), t.active.name.clone())).or_insert_with(|| (build.clone(), false));
+            *changed |= *last != build;
+            *last = build;
+        }
         let reading = t.meter.clone().or_else(|| read_trainer_xp(t));
         let (hunt, level) = match &t.place {
             Place::Hunt { name, level } if !t.trainer.is_empty() => (name.clone(), *level),
@@ -218,6 +249,7 @@ impl HuntMeter {
             kills: reading.kills - old.kills,
             away: mark.came_back,
             pokemon_level: t.active.level,
+            stronger: self.builds.get_mut(&(mark.spot.trainer.clone(), mark.spot.pokemon.clone())).is_some_and(|b| std::mem::take(&mut b.1)),
             from: mark.levels,
             to: new_mark.levels,
         };
@@ -229,6 +261,17 @@ impl HuntMeter {
     pub fn situation(&self) -> Option<&Situation> {
         self.situation.as_ref()
     }
+}
+
+/// Um pedaço da caça recente.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct Block {
+    pub secs: f64,
+    pub kills: u64,
+    /// Soma dos níveis do Pokemon em cada abate, e em quantos abates o app leu o nível.
+    pub level_sum: f64,
+    pub level_kills: u64,
 }
 
 /// O que uma conta fez em uma hunt em um dia do jogo.
@@ -256,12 +299,64 @@ pub(crate) struct Record {
     /// Horda que ainda não fechou.
     pub open_secs: f64,
     pub open_kills: u64,
-    /// Soma dos níveis do Pokemon em cada abate, e em quantos abates o app leu o nível.
-    pub level_sum: f64,
-    pub level_kills: u64,
+    /// A última hora de caça, do pedaço mais antigo para o mais novo. As versões até a 0.1.6 não guardavam.
+    pub recent: Vec<Block>,
 }
 
 impl Record {
+    /// Só a última hora de caça, com o nível que o Pokemon tinha nela. É o que corrige o cálculo.
+    pub fn lately(&self) -> Option<Record> {
+        let (secs, kills) = self.recent.iter().fold((0.0, 0), |(secs, kills), b| (secs + b.secs, kills + b.kills));
+        if kills == 0 || self.kills == 0 {
+            return None;
+        }
+        let share = kills as f64 / self.kills as f64;
+        let hordes = self.hordes.min((kills / HORDE) as u32);
+        let of_hordes = if self.hordes > 0 { f64::from(hordes) / f64::from(self.hordes) } else { 0.0 };
+        Some(Record {
+            secs,
+            kills,
+            base_xp: self.base_xp * share,
+            coins: (self.coins as f64 * share) as i64,
+            kills_without_coins: (self.kills_without_coins as f64 * share).round() as u64,
+            hordes,
+            pace: self.pace * of_hordes,
+            pace_squared: self.pace_squared * of_hordes,
+            ..self.clone()
+        })
+    }
+
+    /// Soma outro dia da mesma hunt.
+    pub fn absorb(&mut self, r: &Record) {
+        self.secs += r.secs;
+        self.base_xp += r.base_xp;
+        self.coins += r.coins;
+        self.kills += r.kills;
+        self.kills_without_coins += r.kills_without_coins;
+        self.exits += r.exits;
+        self.hordes += r.hordes;
+        self.pace += r.pace;
+        self.pace_squared += r.pace_squared;
+        self.recent.extend(r.recent.iter().cloned());
+    }
+
+    fn add_recent(&mut self, sample: &Sample) {
+        if self.recent.last().is_none_or(|b| b.secs >= BLOCK_SECS) {
+            self.recent.push(Block::default());
+        }
+        let block = self.recent.last_mut().expect("acabou de entrar um pedaço");
+        block.secs += sample.secs;
+        block.kills += sample.kills;
+        if sample.pokemon_level > 0 {
+            block.level_sum += f64::from(sample.pokemon_level) * sample.kills as f64;
+            block.level_kills += sample.kills;
+        }
+        let mut extra = self.recent.iter().map(|b| b.secs).sum::<f64>() - RECENT_SECS;
+        while extra >= self.recent[0].secs {
+            extra -= self.recent.remove(0).secs;
+        }
+    }
+
     pub fn ready(&self) -> bool {
         self.hordes >= READY_HORDES
     }
@@ -285,9 +380,10 @@ impl Record {
         Some(self.coins_per_kill()? * self.per_hour(self.kills as f64))
     }
 
-    /// Nível médio do Pokemon durante a medida. As medidas de versões antigas não têm.
+    /// Nível médio do Pokemon na última hora de caça.
     pub fn pokemon_level(&self) -> Option<f64> {
-        (self.level_kills * 2 > self.kills).then(|| self.level_sum / self.level_kills as f64)
+        let (sum, kills) = self.recent.iter().fold((0.0, 0), |(sum, kills), b| (sum + b.level_sum, kills + b.level_kills));
+        (kills > 0).then(|| sum / kills as f64)
     }
 
     /// Margem de erro do ritmo medido, com 90% de confiança.
@@ -320,6 +416,8 @@ pub struct HuntSummary {
     pub hunt: String,
     pub level: u32,
     pub pokemon: String,
+    /// Nível médio do Pokemon na medida, ou o de agora em um cálculo.
+    pub pokemon_level: Option<f64>,
     pub secs: f64,
     /// Com o bônus de XP que a conta tem agora.
     pub xp_per_hour: f64,
@@ -375,36 +473,15 @@ impl History {
         1.0 + self.bonus.get(trainer).copied().unwrap_or(0.0) / 100.0
     }
 
-    /// Soma os dias de cada hunt com cada Pokemon.
-    pub(crate) fn totals(&self, wanted: impl Fn(&Record) -> bool) -> Vec<Record> {
-        let mut totals: Vec<Record> = Vec::new();
-        for r in self.records.iter().filter(|r| wanted(r)) {
-            match totals.iter_mut().find(|t| t.hunt == r.hunt && t.level == r.level && t.pokemon == r.pokemon) {
-                Some(t) => {
-                    t.secs += r.secs;
-                    t.base_xp += r.base_xp;
-                    t.coins += r.coins;
-                    t.kills += r.kills;
-                    t.kills_without_coins += r.kills_without_coins;
-                    t.exits += r.exits;
-                    t.hordes += r.hordes;
-                    t.pace += r.pace;
-                    t.pace_squared += r.pace_squared;
-                    t.level_sum += r.level_sum;
-                    t.level_kills += r.level_kills;
-                }
-                None => totals.push(r.clone()),
-            }
-        }
-        totals
-    }
-
     pub fn add(&mut self, sample: Sample, day: i64) {
-        let Sample { spot, xp_bonus, .. } = sample;
+        let (spot, xp_bonus) = (sample.spot.clone(), sample.xp_bonus);
         let name = area_name(&spot.hunt).to_string();
         let others = self.areas.get(&name).map(|a| a.others.clone()).unwrap_or_default();
         self.learn_areas(vec![Area { name, level: spot.level, others }]);
         self.bonus.insert(spot.trainer.clone(), xp_bonus);
+        if sample.stronger {
+            self.records.iter_mut().filter(|r| r.trainer == spot.trainer && r.pokemon == spot.pokemon).for_each(|r| r.recent.clear());
+        }
         let found = self.records.iter().position(|r| {
             r.day == day && r.trainer == spot.trainer && r.hunt == spot.hunt && r.level == spot.level && r.pokemon == spot.pokemon
         });
@@ -423,9 +500,9 @@ impl History {
             None => record.kills_without_coins += sample.kills,
         }
         record.exits += u32::from(sample.away);
-        if sample.pokemon_level > 0 {
-            record.level_sum += f64::from(sample.pokemon_level) * sample.kills as f64;
-            record.level_kills += sample.kills;
+        // O trecho em que a força mudou tem um pouco de cada.
+        if !sample.stronger {
+            record.add_recent(&sample);
         }
         record.open_secs += sample.secs;
         record.open_kills += sample.kills;
@@ -438,13 +515,20 @@ impl History {
         }
     }
 
-    /// Hunts medidas de uma conta nos últimos 30 dias, da que rende mais XP para a que rende menos.
+    /// O que cada hunt rendeu na última vez que a conta caçou nela, nos últimos 30 dias, da que rende mais XP
+    /// para a que rende menos. Somar os dias juntaria níveis muito diferentes do Pokemon.
     pub fn summary(&self, trainer: &str, day: i64) -> Vec<HuntSummary> {
         let bonus = self.bonus_factor(trainer);
-        let mut list: Vec<HuntSummary> = self
-            .totals(|r| r.trainer == trainer && day - r.day < KEEP_DAYS)
-            .into_iter()
-            .filter(|t| t.secs >= MIN_LISTED_SECS)
+        let mut last: HashMap<(&str, u32, &str), &Record> = HashMap::new();
+        for r in self.records.iter().filter(|r| r.trainer == trainer && (0..KEEP_DAYS).contains(&(day - r.day)) && r.secs >= MIN_LISTED_SECS) {
+            let kept = last.entry((&r.hunt, r.level, &r.pokemon)).or_insert(r);
+            if r.day > kept.day {
+                *kept = r;
+            }
+        }
+        let mut list: Vec<HuntSummary> = last
+            .into_values()
+            .map(|r| r.lately().unwrap_or_else(|| r.clone()))
             .map(|t| {
                 let hours = t.secs / 3600.0;
                 HuntSummary {
@@ -454,6 +538,7 @@ impl History {
                     xp_per_kill: xp_per_kill(t.level),
                     source: if t.ready() { "measured" } else { "measuring" },
                     margin: t.margin() * 100.0,
+                    pokemon_level: t.pokemon_level(),
                     hunt: t.hunt,
                     level: t.level,
                     pokemon: t.pokemon,
@@ -663,7 +748,7 @@ mod tests {
 
         let sample = Sample {
             spot: Spot { trainer: "conta".into(), hunt: "Nova".into(), level: 1, pokemon: String::new() },
-            xp_bonus: 0.0, secs: 1.0, xp: 1, coins: None, kills: 1, away: false, pokemon_level: 1,
+            xp_bonus: 0.0, secs: 1.0, xp: 1, coins: None, kills: 1, away: false, pokemon_level: 1, stronger: false,
             from: Levels::default(), to: Levels::default(),
         };
         lido.add(sample, DAY + KEEP_DAYS);
@@ -728,8 +813,77 @@ mod tests {
         c.le(0);
         c.caca(5, 1_000, 0);
         assert_eq!(c.history.records[0].pokemon_level(), Some(350.0));
-        let antiga: Record = serde_json::from_str(r#"{"hunt": "Larvitar", "kills": 48, "secs": 200.0}"#).unwrap();
-        assert_eq!(antiga.pokemon_level(), None);
+        let antiga: Record = serde_json::from_str(r#"{"hunt": "Larvitar", "kills": 48, "secs": 200.0, "level_sum": 9.0}"#).unwrap();
+        assert!(antiga.pokemon_level().is_none() && antiga.lately().is_none());
+    }
+
+    #[test]
+    fn so_a_ultima_hora_de_caca_corrige_o_calculo() {
+        let mut c = Conta::em("Larvitar · nível 290");
+        c.le(0);
+        c.caca(200, 1_000, 10);
+        let ritmo = |c: &Conta| c.history.records[0].lately().map(|r| (r.kills as f64 / r.secs, r.secs));
+        assert_eq!(ritmo(&c).unwrap().0, 0.1);
+        // Depois de uma hora em outro ritmo, só ele vale, mas o dia continua guardado.
+        for _ in 0..360 {
+            (c.xp, c.kills) = (c.xp + 2_000, c.kills + 2);
+            c.le(10);
+        }
+        let (abates, segundos) = ritmo(&c).unwrap();
+        assert!(abates == 0.2 && (3_300.0..=3_600.0).contains(&segundos), "{abates} {segundos}");
+        let dia = &c.history.records[0];
+        assert!(dia.kills == 1_920 && dia.recent.len() <= 13, "{}", dia.recent.len());
+        assert_eq!(dia.lately().unwrap().base_xp, 1_000.0 / 2.0 * dia.lately().unwrap().kills as f64);
+        assert_eq!(c.resumo()[0].kills_per_hour.round(), 720.0);
+    }
+
+    #[test]
+    fn pokemon_mais_forte_recomeca_a_medida() {
+        let mut c = Conta::em("Larvitar · nível 290");
+        let mut t = parse_hud_snapshot(1, "", "conta\nNv 407\nLarvitar · nível 290\nTyranitar Nv 350\npoder 12.345\n");
+        t.xp_bonus = Some(XpBonus { trainer: 0.0, pokemon: 0.0 });
+        t.trainer_progress = Some(0.1);
+        t.active.card = Some(Card::new(2, 1.6, 162.0, false, false));
+        let barra = 3.0 * xp_per_kill(290) / (total_xp(408.0) - total_xp(407.0));
+        let le = |c: &mut Conta, t: &mut SlotTelemetry| {
+            c.now += Duration::from_secs(10);
+            t.trainer_progress = t.trainer_progress.map(|p| p + barra);
+            if let Some(sample) = c.meter.on_telemetry(t, c.now) {
+                c.history.add(sample, DAY);
+            }
+            c.history.records.first().map_or(0, |r| r.recent.iter().map(|b| b.kills).sum::<u64>())
+        };
+        for _ in 0..5 {
+            le(&mut c, &mut t);
+        }
+        assert_eq!(le(&mut c, &mut t), 15);
+        // O cartão que some por um instante não muda nada.
+        let card = t.active.card.take();
+        assert_eq!(le(&mut c, &mut t), 18);
+        t.active.card = card;
+        assert_eq!(le(&mut c, &mut t), 21);
+        // Aprendeu um Z-Move: o que ele rendia antes não vale mais.
+        t.active.z_move = Some(ZMove { kind: 1, starter: false });
+        assert_eq!(le(&mut c, &mut t), 0);
+        assert_eq!(le(&mut c, &mut t), 3);
+        assert_eq!(c.history.records[0].kills, 27, "o dia continua guardado");
+    }
+
+    #[test]
+    fn o_resumo_mostra_a_ultima_vez_em_cada_hunt() {
+        let mut c = Conta::em("Larvitar · nível 290");
+        c.le(0);
+        c.caca(30, 1_000, 10);
+        let mut antigo = c.history.records[0].clone();
+        (antigo.day, antigo.secs) = (DAY - 3, antigo.secs * 4.0);
+        antigo.recent.clear();
+        // Um dia que ainda não chegou só existe se o relógio do computador estava errado.
+        c.history.records.push(Record { day: DAY + 2, ..antigo.clone() });
+        c.history.records.insert(0, antigo);
+        let r = c.resumo();
+        assert_eq!((r.len(), r[0].kills_per_hour.round(), r[0].pokemon_level), (1, 360.0, Some(350.0)));
+        c.history.records.remove(1);
+        assert_eq!((c.resumo()[0].kills_per_hour.round(), c.resumo()[0].pokemon_level), (90.0, None), "de versão antiga");
     }
 
     /// A conta com o quadro da sessão fechado: só o nível e a barra de XP do treinador.

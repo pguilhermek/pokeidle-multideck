@@ -206,7 +206,8 @@ As fórmulas são do próprio jogo. As de dano, atributos e tempo dos golpes est
 - **Só o XP/h decide.** As Coins aparecem ao lado, mas não mudam a recomendação.
 - **Próxima troca.** O app refaz a conta para cada nível que o Pokemon vai subir. A troca é no nível em que outra hunt passa a render mais que a atual, ou quando o nível do treinador libera uma melhor.
 - **Teste** em vez de **Troque** significa que a diferença é pequena, e os primeiros abates confirmam.
-- **Cada conta corrige o próprio cálculo.** O que ela rende de verdade em uma hunt ajusta essa hunt e, em parte, as outras.
+- **Cada conta corrige o próprio cálculo.** O que ela rende de verdade em uma hunt ajusta essa hunt e, em parte, as outras. Só vale a última hora de caça, no nível que o Pokemon tinha nela. Se ele ganha um Z-Move ou o cartão dele muda, a medida recomeça.
+- **A tela do jogo mostra outra média**, a da sessão inteira desde o último RESET. Por isso ela pode ser um pouco diferente do real que o HxH mostra.
 - O golpe de área não entra no cálculo. A medida mostra quanto ele ajuda.
 - Hunts em que o seu Pokemon cairia o tempo todo ficam fora da lista.
 - A tipagem do dia entra na conta, porque dobra a força dos Pokemon daquele tipo. Ela muda às 18:00 de Brasília. As trocas previstas para depois disso supõem um dia comum, porque ninguém sabe a próxima tipagem.
@@ -214,7 +215,7 @@ As fórmulas são do próprio jogo. As de dano, atributos e tempo dos golpes est
 
 **Para conhecer as hunts, o app precisa ver o Mapa.** O nível de cada uma só aparece dentro do jogo. Abra o Mapa em modo **Lista**, uma vez em cada região, e espere uns 10 segundos em cada uma. Ele guarda os níveis para todas as contas, e só sugere hunts que o seu nível já libera.
 
-**O cálculo é uma estimativa**, com margem perto de ±8% em uma hunt onde a conta nunca foi. Em 7 hunts medidas em contas de verdade, ele errou 4% em média e 11% no pior caso. O gasto com poções segue quanto HP o seu Pokemon deve perder em cada hunt. O app avisa quando um golpe de lá pode tirar boa parte do HP, mas quem confirma é o teste.
+**O cálculo é uma estimativa**, com margem perto de ±8% em uma hunt onde a conta nunca foi. Em 8 hunts medidas em contas de verdade, ele errou 4% em média e 11% no pior caso. O gasto com poções segue quanto HP o seu Pokemon deve perder em cada hunt. O app avisa quando um golpe de lá pode tirar boa parte do HP, mas quem confirma é o teste.
 
 **Para conferir o cálculo**, o [registro do aplicativo](#registro-do-aplicativo) traz uma tabela com o previsto e o real de cada 5 minutos de caça:
 

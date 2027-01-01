@@ -458,15 +458,21 @@ function proof(s, o) {
   const diff = (n) => `${n >= c.measured_xp ? "+" : "-"}${fmtNumber(Math.abs(n / c.measured_xp - 1) * 100, 1)}%`;
   const box = el("div", "hxh-proof");
   box.append(line("Previsto pelo cálculo", fmtXp(c ? c.predicted_xp : here.xp_per_hour), c ? diff(c.predicted_xp) : ""));
-  box.append(line("Real, medido aqui", c ? fmtXp(c.measured_xp) : "esperando", c ? `${fmtNumber(c.kills)} abates` : ""));
-  if (s.xpPerHour > 0) box.append(line("Na tela do jogo", fmtXp(s.xpPerHour), "sessão inteira"));
+  const span = c && (c.secs >= 3300 ? "última hora" : c.secs < 90 ? "último minuto" : `últimos ${fmtDuration(c.secs)}`);
+  box.append(line(c ? `Real, ${span}` : "Real", c ? fmtXp(c.measured_xp) : "esperando", c ? `${fmtNumber(c.kills)} abates` : ""));
+  if (s.xpPerHour > 0) box.append(line("Na tela do jogo", fmtXp(s.xpPerHour), "média da sessão"));
   let verdict = "Os 3 primeiros abates já começam a confirmar o previsto.";
   if (c) {
-    const off = c.predicted_xp / c.measured_xp - 1;
-    if (Math.abs(off) * 100 <= c.measured_margin + (c.ready ? 2 : 0)) {
-      verdict = c.ready ? "O previsto confere com o real." : "Até aqui confere com o previsto. A cada abate a medida fica mais firme.";
+    const off = (c.measured_xp / c.predicted_xp - 1) * 100;
+    if (Math.abs(off) > c.measured_margin) {
+      verdict = `Está rendendo ${off < 0 ? "menos" : "mais"} que o previsto. O HxH já usa o valor real nas contas.`;
     } else {
-      verdict = `Está rendendo ${off > 0 ? "menos" : "mais"} que o previsto. O HxH já usa o valor real nas contas.`;
+      verdict = c.ready ? "O previsto confere com o real." : "Até aqui confere com o previsto. A cada abate a medida fica mais firme.";
+    }
+    const level = Math.round(c.pokemon_level);
+    if (level !== o.pokemon_level) verdict += ` Os dois são para o Nv ${level} do ${o.pokemon}, a média desse tempo.`;
+    if (c.ready && Math.abs(s.xpPerHour / c.measured_xp - 1) > 0.03 && s.xpPerHour > 0) {
+      verdict += " A tela do jogo mostra a média desde o último RESET da sessão, por isso é diferente.";
     }
   }
   box.append(el("span", "hunt-detail", verdict));
@@ -496,7 +502,7 @@ function renderHxhInfo(o) {
   lines.push(el("p", "", "A luta é simulada golpe a golpe com as fórmulas da Poképédia: nível, IV, qualidade e potência do seu Pokemon, os golpes dele com o tempo de recarga, a vantagem de tipo, a tipagem do dia e a vida e a defesa dos selvagens. O XP de cada abate depende só do nível da hunt."));
   const own = o?.checked_hunts
     ? `${o.checked_hunts === 1 ? "Na hunt que esta conta já mediu" : `Nas ${o.checked_hunts} hunts que esta conta já mediu`}, o previsto errou ${fmtNumber(o.average_error, 1)}% em média.`
-    : "Em 7 hunts de contas de verdade, o previsto errou 4% em média e 11% no pior caso.";
+    : "Em 8 hunts de contas de verdade, o previsto errou 4% em média e 11% no pior caso.";
   lines.push(el("p", "", `${own} O que a conta mede corrige as próximas previsões.`));
   $("hxhInfo").replaceChildren(...lines);
 }
@@ -546,10 +552,10 @@ function renderHxh() {
     rows.push(el("div", "empty-note", `${known} Para incluir mais, abra o Mapa do jogo em modo Lista, uma vez em cada região.`));
   }
   if (s.hunts.length) {
-    title("Medidas nos últimos 30 dias");
+    title("Última vez em cada hunt");
     rows.push(...s.hunts.map((h) => {
       const exits = h.exits ? ` · ${h.exits === 1 ? "1 volta" : `${h.exits} voltas`} do Centro` : "";
-      return huntRow(h, `${h.pokemon ? `com ${h.pokemon} · ` : ""}${kills(h)}`, `${fmtDuration(h.secs)}${exits}`, false);
+      return huntRow(h, `${h.pokemon ? `com ${h.pokemon}${h.pokemon_level ? ` Nv ${Math.round(h.pokemon_level)}` : ""} · ` : ""}${kills(h)}`, `${fmtDuration(h.secs)}${exits}`, false);
     }));
   }
   $("hxhBody").replaceChildren(...rows);

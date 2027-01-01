@@ -465,9 +465,10 @@ mod tests {
 
     const VENENO: Type = 7;
 
-    /// Hunts que contas de verdade mediram em um dia de Veneno, com o Shield do Novato: o Pokemon e o nível
-    /// dele, a hunt, e os abates por hora. Os cartões mostravam "P2 IV 162 Q 1,600".
-    const MEDIDAS: [(&str, u32, &str, u32, f64); 7] = [
+    /// Hunts que contas de verdade mediram com o Shield do Novato: o Pokemon e o nível dele, a hunt, e os
+    /// abates por hora. Os cartões mostravam "P2 IV 162 Q 1,600". A última foi em um dia Sombrio, que nela não
+    /// muda nada, como o de Veneno das outras.
+    const MEDIDAS: [(&str, u32, &str, u32, f64); 8] = [
         ("Blastoise", 560, "Larvitar", 290, 967.0),
         ("Charizard", 457, "Spinarak", 230, 923.0),
         ("Charizard", 454, "Forretress", 440, 390.0),
@@ -475,6 +476,7 @@ mod tests {
         ("Blastoise", 381, "Larvitar", 290, 719.0),
         ("Blastoise", 381, "Slugma", 230, 740.0),
         ("Charizard", 84, "Parasect", 50, 823.0),
+        ("Blastoise", 946, "Numel", 500, 1_049.0),
     ];
 
     fn do_cartao(me: &str, level: u32) -> Fighter {
@@ -489,7 +491,7 @@ mod tests {
             assert!(erro.abs() < 0.10, "{me} Nv {level} em {hunt} Nv {hunt_level}: {:+.0}%", erro * 100.0);
             erro
         });
-        assert!(erros.iter().map(|e| e.abs()).sum::<f64>() / 7.0 < 0.045, "{erros:?}");
+        assert!(erros.iter().map(|e| e.abs()).sum::<f64>() / 8.0 < 0.045, "{erros:?}");
     }
 
     #[test]
