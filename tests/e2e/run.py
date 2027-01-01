@@ -149,6 +149,18 @@ def processos_de_pagina(pid):
     return sum(nome.startswith("WebKitWebProces") and do_app(p) for p, (_, nome) in pais.items())
 
 
+def memoria_privada_mb(pid):
+    """O que o contador do próprio Windows diz do app e dos processos que ele abriu."""
+    ps = ("$m = @{}; Get-CimInstance Win32_PerfRawData_PerfProc_Process | ForEach-Object { $m[[int]$_.IDProcess] = $_.WorkingSetPrivate }; "
+          "Get-CimInstance Win32_Process | ForEach-Object { \"$($_.ProcessId) $($_.ParentProcessId) $([int64]$m[[int]$_.ProcessId])\" }")
+    linhas = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True).stdout.splitlines()
+    processos = [tuple(map(int, x.split())) for x in linhas if len(x.split()) == 3]
+    do_app = {pid}
+    while novos := {p for p, pai, _ in processos if pai in do_app} - do_app:
+        do_app |= novos
+    return sum(m for p, _, m in processos if p in do_app) / 1024 ** 2
+
+
 def reabre(app, arquivo, env):
     """Encerra o app à força, abre de novo e devolve o que ele religou sozinho."""
     app.kill()
@@ -177,6 +189,10 @@ def reabre(app, arquivo, env):
 def roda():
     servidor = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Pagina)
     threading.Thread(target=servidor.serve_forever, daemon=True).start()
+    # No Windows, o motor web ainda segura arquivos no fim da rodada e parte da pasta sobra. O cache do
+    # CI guarda a sobra, e o número do processo pode se repetir.
+    for sobra in SAIDA.glob("dados-*"):
+        shutil.rmtree(sobra, ignore_errors=True)
     dados = SAIDA / f"dados-{os.getpid()}"
     pasta = dados / ("PokeIdleMulti" if WINDOWS else "pokeidle-multideck")
     pasta.mkdir(parents=True)
@@ -222,6 +238,8 @@ def roda():
                 conflito.set()
                 if "paginas" not in diario_extra:
                     diario_extra["paginas"] = processos_de_pagina(app.pid)
+                    if WINDOWS:
+                        diario_extra["memoria"] = (diario["sistema"]["appRamMb"], memoria_privada_mb(app.pid))
             if diario.get("passo") == "popups":
                 abrir_popups.set()
             if str(diario.get("passo")).startswith("conta travada"):
@@ -371,7 +389,12 @@ def confere(d):
         limite = sinais[-1][6] / 2**20 if sinais else 0
         ok("memória do JavaScript limitada", 0 < limite < 2200, f"{limite:.0f} MB")
     s = d.get("sistema") or {}
-    ok("medidor de RAM soma as contas", s.get("ramTotalGb", 0) > 0 and s.get("appRamMb", 0) > 150, f"{s.get('appRamMb', 0):.0f} MB com 3 contas")
+    # O executável sozinho usa uns 10 MB; passar muito disso mostra que as contas entraram na soma.
+    ok("medidor de RAM soma as contas", s.get("ramTotalGb", 0) > 0 and s.get("appRamMb", 0) > (70 if WINDOWS else 150), f"{s.get('appRamMb', 0):.0f} MB com 3 contas")
+    if WINDOWS:
+        app_mb, windows_mb = d.get("memoria") or (0, 0)
+        ok("medidor de RAM bate com o contador do Windows", windows_mb > 0 and abs(app_mb - windows_mb) < 0.25 * windows_mb,
+           f"app {app_mb:.0f} MB, Windows {windows_mb:.0f} MB")
     return falhas
 
 
