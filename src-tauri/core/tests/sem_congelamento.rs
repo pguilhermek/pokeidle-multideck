@@ -10,6 +10,10 @@ use std::{fs, path::Path};
 /// Trechos que só podem rodar fora da thread da janela.
 const BLOQUEIAM: [&str; 3] = [".add_child(", "WebviewWindowBuilder::new(", "webview_ops.lock("];
 
+/// `run` monta a janela na inicialização. `open_requested_window` responde a um pop-up, fora de
+/// qualquer comando; o teste e2e abre pop-ups no Windows e confere que o app não congela.
+const PERMITIDAS: [&str; 2] = ["run", "open_requested_window"];
+
 fn funcoes_perigosas(source: &str) -> Vec<String> {
     let source = source.replace("\r\n", "\n");
     let head = Regex::new(r"(?m)^(?:pub(?:\([a-z]+\))? )?(async )?fn (\w+)").unwrap();
@@ -18,8 +22,7 @@ fn funcoes_perigosas(source: &str) -> Vec<String> {
             let rest = &source[c.get(0).unwrap().start()..];
             let body = &rest[..rest.find("\n}").unwrap_or(rest.len())];
             let blocks = BLOQUEIAM.iter().any(|b| body.contains(b));
-            // `run` monta a janela na inicialização, onde criar a WebView é permitido.
-            (blocks && c.get(1).is_none() && &c[2] != "run").then(|| c[2].to_string())
+            (blocks && c.get(1).is_none() && !PERMITIDAS.contains(&&c[2])).then(|| c[2].to_string())
         })
         .collect()
 }

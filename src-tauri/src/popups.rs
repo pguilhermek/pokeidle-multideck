@@ -48,7 +48,7 @@ pub fn handler(
         if !can_open(url.scheme(), url.domain()) || already_open >= MAX_PER_OWNER {
             return NewWindowResponse::Deny;
         }
-        match open(&app, &owner, already_open, features) {
+        match open_requested_window(&app, &owner, already_open, features) {
             Ok(window) => NewWindowResponse::Create { window },
             Err(e) => {
                 eprintln!("Não foi possível abrir a janela: {e}");
@@ -58,7 +58,15 @@ pub fn handler(
     }
 }
 
-fn open(app: &AppHandle, owner: &str, already_open: usize, features: NewWindowFeatures) -> tauri::Result<WebviewWindow> {
+/// Roda na thread da janela, porque o motor web espera a janela pronta como resposta. Não congela
+/// o Windows como um comando síncrono: o wry só chama isto depois que o evento do WebView2 termina.
+/// Nunca chame de um `#[tauri::command]`.
+fn open_requested_window(
+    app: &AppHandle,
+    owner: &str,
+    already_open: usize,
+    features: NewWindowFeatures,
+) -> tauri::Result<WebviewWindow> {
     let account = account_name(owner);
     let site = Arc::new(Mutex::new(String::new()));
     let (site_title, account_title) = (site.clone(), account.clone());
