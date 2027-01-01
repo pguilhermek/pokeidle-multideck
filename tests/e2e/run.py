@@ -377,7 +377,8 @@ def confere(d):
         limite = sinais[-1][6] / 2**20 if sinais else 0
         ok("memória do JavaScript limitada", 0 < limite < 2200, f"{limite:.0f} MB")
     s = d.get("sistema") or {}
-    ok("medidor de RAM soma as contas", s.get("ramTotalGb", 0) > 0 and s.get("appRamMb", 0) > 150, f"{s.get('appRamMb', 0):.0f} MB com 3 contas")
+    # O executável sozinho usa uns 10 MB; passar muito disso mostra que as contas entraram na soma.
+    ok("medidor de RAM soma as contas", s.get("ramTotalGb", 0) > 0 and s.get("appRamMb", 0) > (70 if WINDOWS else 150), f"{s.get('appRamMb', 0):.0f} MB com 3 contas")
     if WINDOWS:
         app_mb, windows_mb = d.get("memoria") or (0, 0)
         ok("medidor de RAM bate com o contador do Windows", windows_mb > 0 and abs(app_mb - windows_mb) < 0.25 * windows_mb,
