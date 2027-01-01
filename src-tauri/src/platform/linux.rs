@@ -11,7 +11,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 use tauri::utils::{config::BundleType, platform::bundle_type};
-use tauri::webview::NewWindowFeatures;
+use tauri::webview::{NewWindowFeatures, WebviewBuilder};
 use tauri::{AppHandle, LogicalSize, Webview, WebviewWindow, WebviewWindowBuilder, Window, Wry};
 use tauri_plugin_updater::Update;
 use webkit2gtk::{WebViewExt, WindowPropertiesExt};
@@ -90,6 +90,41 @@ pub fn keep_running_when_hidden(wv: &Webview) {
             webkit2gtk_sys::webkit_feature_list_unref(list);
         }
     });
+}
+
+/// No WebKitGTK 2.50 (Ubuntu 22.04), esconder e mostrar telas do mesmo processo o derruba em segundos,
+/// com todas as contas dentro. No 2.52 o mesmo teste não derrubou nada.
+fn sharing_is_stable() -> bool {
+    // SAFETY: só leem a versão da biblioteca carregada.
+    let version = unsafe { (webkit2gtk_sys::webkit_get_major_version(), webkit2gtk_sys::webkit_get_minor_version()) };
+    version >= (2, 52)
+}
+
+/// Abre a conta no mesmo processo do motor web que outra já aberta: o código e as imagens do jogo
+/// ficam na memória uma vez só. Chamar fora da thread da janela, porque espera por ela.
+pub fn share_process(builder: WebviewBuilder<Wry>, open: Option<Webview>) -> WebviewBuilder<Wry> {
+    struct Sendable(webkit2gtk::WebView);
+    // SAFETY: só passa de uma thread para outra; quem usa a tela é a thread da janela, em `add_child`.
+    unsafe impl Send for Sendable {}
+
+    let Some(open) = open.filter(|_| sharing_is_stable()) else {
+        return builder;
+    };
+    let (tx, rx) = std::sync::mpsc::channel();
+    let _ = open.with_webview(move |pw| drop(tx.send(Sendable(pw.inner()))));
+    match rx.recv() {
+        Ok(Sendable(view)) => builder.with_related_view(view),
+        Err(_) => builder,
+    }
+}
+
+/// O WebKitGTK já avisa o processo novo que a tela está escondida.
+pub fn stay_hidden(_wv: &Webview) {}
+
+/// Depois disto cada conta recarregada ganha um processo próprio; elas voltam a dividir um só quando o
+/// app reabre.
+pub fn end_page_process(wv: &Webview) {
+    let _ = wv.with_webview(|pw| pw.inner().terminate_web_process());
 }
 
 /// Liga a janela nova à página que a pediu: mesmo login, e as duas conseguem conversar.

@@ -6,7 +6,7 @@ mod update;
 mod wiki;
 
 use alerts::{send_discord_webhook, AlertEvent};
-use config::{load_config, load_hunts, load_session, load_votes, profile_dir, save_config as persist_config, save_hunts, save_session as persist_session, save_votes,
+use config::{load_config, load_hunts, load_session, load_votes, needs_new_logins, profile_dir, save_config as persist_config, save_hunts, save_session as persist_session, save_votes,
     AppConfig, LayoutRequest, Session};
 use pokeidle_core::hunts::{game_day, History, HuntMeter, HuntSummary, Outlook};
 use pokeidle_core::parser::{parse_hud_snapshot, read_hunt_list, Area, SlotTelemetry};
@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::webview::WebviewBuilder;
+use tauri::webview::{PageLoadEvent, Webview, WebviewBuilder};
 use tauri::{
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, State, Url, WebviewUrl,
     WindowBuilder, WindowEvent,
@@ -66,6 +66,19 @@ struct HuntReport {
 
 fn slot_label(slot_id: u8) -> String {
     format!("slot-{slot_id}")
+}
+
+/// O endereço que o multi do próprio jogo usa para cada conta: o jogo guarda um login por número.
+fn account_url(slot_id: u8) -> Result<Url, String> {
+    // Só a cópia de teste troca o endereço, e ela é sempre compilada sem `--release`.
+    let game = std::env::var("MULTIDECK_GAME_URL").ok().filter(|_| cfg!(debug_assertions));
+    let game = game.as_deref().unwrap_or("https://pokeidle.io/app");
+    Url::parse(&format!("{game}?conta={slot_id}")).map_err(|e| e.to_string())
+}
+
+/// Uma conta já aberta, para a próxima entrar no mesmo processo do motor web que ela.
+fn open_account(app: &AppHandle) -> Option<Webview> {
+    (1..=4).find_map(|id| app.get_webview(&slot_label(id)))
 }
 
 #[derive(Deserialize)]
@@ -183,6 +196,32 @@ fn process_telemetry(app: &AppHandle, state: &Arc<SharedState>, t: SlotTelemetry
     apply_decision(app, &cfg, t.slot_id, decision);
 }
 
+/// Uma página travada não obedece a um recarregar comum. Encerra o processo dela e recarrega também
+/// as outras contas que pararam de responder, que estavam nesse processo.
+fn restart_frozen_process(app: &AppHandle, state: &Arc<SharedState>, slot_id: u8, now: Instant) {
+    let mut stopped = Vec::new();
+    {
+        let mut watchdog = state.watchdog.lock().unwrap();
+        for id in 1..=4u8 {
+            let slot = &mut watchdog[(id - 1) as usize];
+            if id == slot_id || slot.is_silent(now) {
+                slot.reloaded_with_another(now);
+                stopped.extend(app.get_webview(&slot_label(id)));
+            }
+        }
+    }
+    if let Some(wv) = app.get_webview(&slot_label(slot_id)) {
+        platform::end_page_process(&wv);
+    }
+    std::thread::spawn(move || {
+        // Folga para o processo terminar; antes disso o recarregar se perderia.
+        std::thread::sleep(Duration::from_secs(1));
+        for wv in stopped {
+            let _ = wv.reload();
+        }
+    });
+}
+
 /// Avisa quando o voto da conta libera. Votar é sempre com a pessoa.
 fn check_vote(app: &AppHandle, state: &Arc<SharedState>, t: &SlotTelemetry, reading: Option<&VoteReading>) {
     let cfg = state.config.lock().unwrap().clone();
@@ -226,10 +265,14 @@ fn poll_active_slots(app: &AppHandle, state: &Arc<SharedState>) {
                 &watchdog_settings(&cfg),
                 now,
             );
-            guard[idx].on_poll_sent(now);
             d
         };
-        apply_decision(app, &cfg, slot_id, decision);
+        let frozen = decision.reload;
+        apply_decision(app, &cfg, slot_id, Decision { reload: false, ..decision });
+        if frozen {
+            restart_frozen_process(app, state, slot_id, now);
+        }
+        state.watchdog.lock().unwrap()[idx].on_poll_sent(now);
         read_slot_snapshot(app.clone(), state.clone(), slot_id);
     }
 }
@@ -246,8 +289,21 @@ fn set_slot_on_screen(app: &AppHandle, slot_id: u8, on_screen: bool) {
     let idx = (slot_id - 1) as usize;
     let previous = state.on_screen.lock().unwrap()[idx].replace(on_screen);
     if previous != Some(on_screen) {
-        let eco = state.eco.lock().unwrap()[idx];
-        platform::set_low_memory(&wv, !on_screen || eco);
+        apply_memory_level(app);
+    }
+}
+
+/// O nível de memória vale para o processo, que as contas dividem: economizar por causa de uma conta
+/// escondida deixaria lenta a que está na tela. Só economiza quando nenhuma precisa de velocidade.
+fn apply_memory_level(app: &AppHandle) {
+    let state = app.state::<Arc<SharedState>>();
+    let eco = *state.eco.lock().unwrap();
+    let on_screen = *state.on_screen.lock().unwrap();
+    let open: Vec<(usize, Webview)> =
+        (0..4).filter_map(|i| Some((i, app.get_webview(&slot_label(i as u8 + 1))?))).collect();
+    let low = open.iter().all(|(i, _)| on_screen[*i] != Some(true) || eco[*i]);
+    for (_, wv) in &open {
+        platform::set_low_memory(wv, low);
     }
 }
 
@@ -458,16 +514,32 @@ async fn start_slot(
     }
 
     let win = app.get_window("main").ok_or("Janela principal não encontrada")?;
-    let url = Url::parse("https://pokeidle.io/").map_err(|e| e.to_string())?;
+    let url = account_url(slot_id)?;
     let cfg = state.config.lock().unwrap().clone();
+    if needs_new_logins() {
+        emit_alert(
+            &app,
+            &cfg,
+            slot_id,
+            "warn",
+            "🔑 Entre de novo nas contas",
+            "As contas agora dividem o mesmo jogo para gastar menos memória. Entre mais uma vez em cada uma; o login fica salvo de novo.",
+        );
+    }
 
+    let builder = WebviewBuilder::new(&label, WebviewUrl::External(url))
+        .data_directory(profile_dir(&label))
+        .additional_browser_args(platform::browser_args())
+        .on_new_window(popups::handler(app.clone(), label.clone()))
+        .on_page_load(|wv, page| {
+            if page.event() == PageLoadEvent::Finished {
+                platform::stay_hidden(&wv);
+            }
+        })
+        .zoom_hotkeys_enabled(true);
     let wv = win
         .add_child(
-            WebviewBuilder::new(&label, WebviewUrl::External(url))
-                .data_directory(profile_dir(&label))
-                .additional_browser_args(platform::browser_args())
-                .on_new_window(popups::handler(app.clone(), label.clone()))
-                .zoom_hotkeys_enabled(true),
+            platform::share_process(builder, open_account(&app)),
             LogicalPosition::new(GAP, TOP_BAR_H + GAP),
             LogicalSize::new(800.0, 500.0),
         )
@@ -520,11 +592,11 @@ fn reload_slot(app: AppHandle, slot_id: u8) -> Result<(), String> {
     Ok(())
 }
 
+/// Volta ao começo do jogo na mesma conta. Sem o número no endereço, o jogo abriria outro login.
 #[tauri::command]
-fn navigate_slot(app: AppHandle, slot_id: u8, url: String) -> Result<(), String> {
-    let parsed = Url::parse(&url).map_err(|e| e.to_string())?;
+fn home_slot(app: AppHandle, slot_id: u8) -> Result<(), String> {
     if let Some(wv) = app.get_webview(&slot_label(slot_id)) {
-        wv.navigate(parsed).map_err(|e| e.to_string())?;
+        wv.navigate(account_url(slot_id)?).map_err(|e| e.to_string())?;
     }
     Ok(())
 }
@@ -546,15 +618,11 @@ fn set_slot_zoom(app: AppHandle, slot_id: u8, zoom: f64) -> Result<(), String> {
 
 #[tauri::command]
 fn set_slot_eco(app: AppHandle, state: State<'_, Arc<SharedState>>, slot_id: u8, low_memory: bool) {
-    let Some(wv) = app.get_webview(&slot_label(slot_id)) else {
+    if app.get_webview(&slot_label(slot_id)).is_none() {
         return;
-    };
-    let idx = (slot_id - 1) as usize;
-    state.eco.lock().unwrap()[idx] = low_memory;
-    // Em stand-by a conta já está em baixa memória e continua assim.
-    if state.on_screen.lock().unwrap()[idx] != Some(false) {
-        platform::set_low_memory(&wv, low_memory);
     }
+    state.eco.lock().unwrap()[(slot_id - 1) as usize] = low_memory;
+    apply_memory_level(&app);
 }
 
 // Precisa ser `async` pelo mesmo motivo de `start_slot`.
@@ -681,7 +749,7 @@ pub fn run() {
             start_slot,
             stop_slot,
             reload_slot,
-            navigate_slot,
+            home_slot,
             set_slot_mute,
             set_slot_zoom,
             set_slot_eco,

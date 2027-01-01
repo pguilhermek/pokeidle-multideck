@@ -47,7 +47,8 @@ Revives</pre>
   }
   // Pop-ups: o app lê o título da página a cada ciclo, e o motor web trata essa leitura como um
   // gesto da pessoa. É o que permite abrir janelas aqui sem ninguém para clicar.
-  document.cookie = `login=conta${conta}`;
+  // As contas dividem o perfil, e o jogo guarda cada login com o número da conta na frente.
+  localStorage.setItem(`multi:${conta}:login`, `conta${conta}`);
   let proximoPopup = 0; // 1 aba, 2 login, 3 chat, 4 rajada: um por leitura, como uma pessoa clicando
   const avisa = (dados) => navigator.sendBeacon(`/popup?conta=${conta}&dados=${encodeURIComponent(JSON.stringify(dados))}`);
   Object.defineProperty(document, "title", { get() {
@@ -102,6 +103,7 @@ Revives</pre>
     const r = await fetch(`/sinal?conta=${conta}&quadros=${quadros}&batidas=${batidas}&estado=${document.visibilityState}&reduz=${reduz}&limite=${limite}`);
     const pedido = await r.text();
     if (pedido === "popups") proximoPopup = 1;
+    if (pedido === "trave") for (;;);
     if (pedido === "conflito" && !hud.dataset.conflito) {
       hud.dataset.conflito = 1;
       hud.append("\nCONTA ABERTA EM OUTRO LUGAR");

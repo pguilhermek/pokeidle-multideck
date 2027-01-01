@@ -25,7 +25,7 @@ TAURI = RAIZ / "src-tauri"
 SAIDA = TAURI / "target" / "e2e"
 WINDOWS = os.name == "nt"
 APP = SAIDA / ("app-teste.exe" if WINDOWS else "app-teste")
-LIMITE_S = 150
+LIMITE_S = 260
 SEM_AVANCO_S = 45
 # A primeira abertura do motor web em uma máquina recém-criada pode passar de 45 s.
 ABERTURA_S = 120
@@ -35,6 +35,7 @@ WEBHOOK = "http://127.0.0.1:9/webhook-antigo"
 sinais, conflito = [], threading.Event()
 # Recados das janelas que as contas abriram, e as contas que já receberam a ordem de abri-las.
 popups, abrir_popups, mandadas = [], threading.Event(), set()
+travar, travadas = threading.Event(), []
 
 
 class Pagina(http.server.BaseHTTPRequestHandler):
@@ -52,6 +53,9 @@ class Pagina(http.server.BaseHTTPRequestHandler):
                     and all(any(p["conta"] == c and p["tipo"] in ("chat", "chat-bloqueado") for p in popups) for c in mandadas):
                 mandadas.add(q["conta"])
                 corpo = b"popups"
+            if travar.is_set() and q["conta"] == "3" and not travadas:
+                travadas.append(time.time() * 1000)
+                corpo = b"trave"
         elif url.path in ("/aba", "/login", "/rajada"):
             corpo = (AQUI / "popup.html").read_bytes()
         self.responde(corpo)
@@ -126,6 +130,25 @@ def diagnostica(pid):
         print("recados das janelas:", popups, flush=True)
 
 
+def processos_de_pagina(pid):
+    """Quantos processos desenham páginas: um da interface e um que as contas dividem."""
+    if WINDOWS:
+        ps = ("Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe'\" | "
+              "Where-Object { $_.CommandLine -match '--type=renderer' -and $_.CommandLine -match 'dados-" + str(os.getpid()) + "' } | "
+              "Measure-Object | ForEach-Object Count")
+        return int(subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True).stdout.strip() or 0)
+    linhas = subprocess.run(["ps", "-eo", "pid=,ppid=,comm="], capture_output=True, text=True).stdout.splitlines()
+    pais = {int(p): (int(pp), nome) for p, pp, nome in (x.split(None, 2) for x in linhas)}
+
+    def do_app(p):
+        while p in pais:
+            if p == pid:
+                return True
+            p = pais[p][0]
+        return False
+    return sum(nome.startswith("WebKitWebProces") and do_app(p) for p, (_, nome) in pais.items())
+
+
 def reabre(app, arquivo, env):
     """Encerra o app à força, abre de novo e devolve o que ele religou sozinho."""
     app.kill()
@@ -161,7 +184,7 @@ def roda():
     # De propósito, um arquivo de versão antiga: sem as opções novas.
     arquivo.write_text(json.dumps({
         "minimize_to_tray": True, "poll_seconds": 5, "start_muted": True, "desktop_notifications": False,
-        "discord_webhook_url": WEBHOOK, "nicknames": ["Principal", "", str(servidor.server_port), ""],
+        "discord_webhook_url": WEBHOOK, "nicknames": ["Principal", "", "", ""],
     }), "utf-8")
     # A conta 3 já mediu duas hunts hoje, com 100 hordas em cada uma. O dia seguinte também entra
     # porque o dia do jogo pode virar no meio do teste.
@@ -172,9 +195,12 @@ def roda():
         {**feito, "day": dia, "hunt": hunt, "level": nivel, "base_xp": xp}
         for dia in (hoje, hoje + 1) for hunt, nivel, xp in (("Larvitar", 290, 1e6), ("Pupitar", 300, 1e12))
     ]}), "utf-8")
-    env = {**os.environ, ("APPDATA" if WINDOWS else "XDG_DATA_HOME"): str(dados)}
+    # Como fica depois de atualizar da 0.1.4, que tinha um perfil por conta.
+    (pasta / "profiles" / "slot-1").mkdir(parents=True)
+    env = {**os.environ, ("APPDATA" if WINDOWS else "XDG_DATA_HOME"): str(dados),
+           "MULTIDECK_GAME_URL": f"http://127.0.0.1:{servidor.server_port}/"}
     app = subprocess.Popen([str(APP)], env=env)
-    diario, reaberto, segunda, comeco = {}, False, None, time.time()
+    diario, diario_extra, reaberto, segunda, comeco = {}, {}, False, None, time.time()
     passo, avanco = None, comeco
     try:
         while time.time() - comeco < LIMITE_S and app.poll() is None and not diario.get("fim"):
@@ -192,12 +218,19 @@ def roda():
                 break
             if "quatro_na_tela" in diario.get("fases", {}):
                 conflito.set()
+                if "paginas" not in diario_extra:
+                    diario_extra["paginas"] = processos_de_pagina(app.pid)
             if diario.get("passo") == "popups":
                 abrir_popups.set()
+            if str(diario.get("passo")).startswith("conta travada"):
+                travar.set()
             if "na_bandeja" in diario.get("fases", {}) and not reaberto:
                 reaberto = True
                 segunda = subprocess.Popen([str(APP)], env=env)
         diario["app_vivo"] = app.poll() is None
+        if not diario["app_vivo"]:
+            print(f"o app fechou sozinho, código {app.returncode}, em: {passo}", flush=True)
+        diario.update(diario_extra)
         diario["reaberto"] = reabre(app, arquivo, env) if diario.get("fim") else {}
         diario["segunda_copia_fechou"] = segunda is not None and segunda.wait(10) == 0
     except subprocess.TimeoutExpired:
@@ -249,7 +282,7 @@ def confere(d):
     wayland = not WINDOWS and os.environ.get("GDK_BACKEND") != "x11" and bool(os.environ.get("WAYLAND_DISPLAY"))
     na_tela = {
         "so_conta_1": [1], "so_conta_3": [3], "quatro_na_tela": [1, 2, 3, 4], "configuracoes_abertas": [],
-        "na_bandeja": [], "voltou_da_bandeja": [1], "minimizada": [], "restaurada": [1], "conta_2_desligada": [1],
+        "na_bandeja": [], "voltou_da_bandeja": [1], "minimizada": [], "restaurada": [1], "conta_2_desligada": [1], "depois_de_travar": [1],
     }
     for fase, visiveis in na_tela.items():
         if fase not in d.get("fases", {}):
@@ -259,7 +292,7 @@ def confere(d):
             print("  pulou minimizada  (o Wayland não informa isso ao app)")
             continue
         r = {c: ritmo(fase, c) for c in (1, 2, 3, 4)}
-        ligadas = [1, 3, 4] if fase == "conta_2_desligada" else [1, 2, 3, 4]
+        ligadas = [1, 3, 4] if fase in ("conta_2_desligada", "depois_de_travar") else [1, 2, 3, 4]
         desenha = all(r[c] and r[c][0] > 1 for c in visiveis)
         parada = all(r[c] and r[c][0] < 0.5 for c in ligadas if c not in visiveis)
         # 10 batidas por segundo é o normal; a economia do navegador derrubaria para 1 ou menos.
@@ -291,7 +324,7 @@ def confere(d):
     for conta in "123":
         z = {p["tipo"]: p for p in popups if p["conta"] == conta}
         aba, login, chat = z.get("aba", {}), z.get("login", {}), z.get("chat", {})
-        ok(f"conta {conta}: aba nova abre com o login da conta", aba.get("cookie") == f"login=conta{conta}" and aba.get("opener") is False, aba)
+        ok(f"conta {conta}: aba nova abre com o login da conta", aba.get("login") == f"conta{conta}" and aba.get("opener") is False, aba)
         ok(f"conta {conta}: pop-up conversa com a página que o abriu", z.get("recado", {}).get("texto") == "login-ok" and login.get("opener") is True, z.get("recado"))
         ok(f"conta {conta}: chat solto abre no tamanho pedido", chat.get("texto") == "chat" and abs(chat.get("largura", 0) - 440) < 20, chat or z.get("chat-bloqueado"))
         ok(f"conta {conta}: o jogo usa a janela comum para o chat", chat.get("pip") is False, chat)
@@ -305,6 +338,15 @@ def confere(d):
     ok("fechar uma janela não fecha as outras", len(j.get("outras", [])) == 1, j)
     ok("desligar a conta fecha o chat solto dela", j.get("sobraram") == [], j)
     alertas = d.get("alertas") or []
+    # No WebKitGTK antes do 2.52 o app separa as contas de propósito (veja `sharing_is_stable`).
+    antigo = not WINDOWS and subprocess.run(["pkg-config", "--atleast-version=2.52", "webkit2gtk-4.1"]).returncode != 0
+    ok("as quatro contas " + ("têm processos separados" if antigo else "dividem um processo"), d.get("paginas") == (5 if antigo else 2),
+       f"{d.get('paginas')} processos de página, com a interface")
+    novos = [a for a in alertas if a["texto"].startswith("As contas agora")]
+    ok("quem vem da 0.1.4 é avisado uma vez para entrar de novo", len(novos) == 1, novos)
+    travou = [a for a in alertas if "recarregado: a página não respondia" in a["texto"] and a["nivel"] == "warn"]
+    ok("uma conta travada é recarregada uma vez só", len(travadas) == 1 and len(travou) == 1, travou)
+    alertas = [a for a in alertas if a not in novos + travou]
     ok("alerta de conta aberta em outro lugar", any(a["conta"] == 2 and a["nivel"] == "err" for a in alertas))
     conselho = "Troque para Pupitar Nv 300"
     ok("painel recomenda a hunt que rende mais", conselho in d.get("conselhoNaTela", ""), repr(d.get("conselhoNaTela")))
@@ -319,7 +361,7 @@ def confere(d):
     ok("páginas recebem 'reduzir movimento'", bool(sinais) and sinais[-1][5] == "true")
     if WINDOWS:
         limite = sinais[-1][6] / 2**20 if sinais else 0
-        ok("memória do JavaScript limitada", 0 < limite < 700, f"{limite:.0f} MB")
+        ok("memória do JavaScript limitada", 0 < limite < 2200, f"{limite:.0f} MB")
     s = d.get("sistema") or {}
     ok("medidor de RAM soma as contas", s.get("ramTotalGb", 0) > 0 and s.get("appRamMb", 0) > 150, f"{s.get('appRamMb', 0):.0f} MB com 3 contas")
     return falhas

@@ -122,7 +122,7 @@ def encerra():
 
 def testa(modo, instalador):
     batidas.clear()
-    env = dict(os.environ)
+    env = {**os.environ, "MULTIDECK_GAME_URL": f"http://127.0.0.1:{PORTA}/"}
     if WINDOWS:
         # O instalador reabre o app sem as variáveis deste teste, então vale a pasta de verdade.
         pasta = Path(os.environ["APPDATA"]) / "PokeIdleMulti"
@@ -143,7 +143,7 @@ def testa(modo, instalador):
     config = pasta / "config.json"
     config.write_text(json.dumps({
         "minimize_to_tray": False, "poll_seconds": 5, "desktop_notifications": False,
-        "nicknames": ["Principal", modo, str(PORTA), ""],
+        "nicknames": ["Principal", modo, "", ""],
     }), "utf-8")
 
     app = subprocess.Popen([str(programa)], env=env)

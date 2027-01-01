@@ -23,7 +23,7 @@ Inspirado em ferramentas que aparecem em lives de streamers.
 
 ## O que ele faz
 
-- **4 contas separadas.** Cada uma tem o próprio login, como se fossem quatro navegadores diferentes.
+- **4 contas separadas.** Cada uma tem o próprio login, guardado separado dos outros. O jogo carregado é dividido entre elas, para gastar menos memória.
 - **5 formas de organizar a tela.** Uma conta, duas lado a lado, duas empilhadas, quatro em grade, ou uma grande com três ao lado.
 - **Painel único.** XP/h, lucro/h, abates/h, nível, hunt e suprimentos de todas as contas.
 - **HxH, a comparação de hunts.** Calcula na hora quanto cada hunt rende com o seu Pokemon e recomenda ficar, trocar ou testar outra. A hunt em que você está é medida de verdade, em 3 hordas.
@@ -101,7 +101,7 @@ No Linux, o sistema pede a senha do computador. Quem tem a versão 0.1.0 precisa
 |---|---|
 | Conta aberta em outro lugar | O jogo pausou a conta porque ela abriu em outro aparelho. O app só avisa. |
 | Conexão instável | A conta está reconectando ou com a tela vazia há 20 segundos. |
-| Página recarregada | A página ficou travada por 60 segundos e o app a recarregou. |
+| Página recarregada | A página ficou travada por 60 segundos e o app a recarregou, junto com as outras contas que pararam com ela. |
 | Produção parada | A conta está há 5 minutos sem ganhar XP. |
 | Hunt não voltou | Uma conta que estava caçando foi reaberta e, em 2 minutos, não voltou para a hunt. |
 | Suprimentos baixos | Menos de 5 poções, 10 Pokébolas ou 5 revives. |
@@ -125,7 +125,11 @@ Para o lembrete da votação acertar a hora, abra o **Vote & Ganhe** do jogo uma
 
 Medido com uma conta real em um notebook com Ryzen 5 3500U e Debian 13. O resultado muda conforme o computador e o que está acontecendo no jogo. Ainda não há medição com contas reais no Windows.
 
-A memória não cai muito no stand-by porque a página precisa continuar carregada para a conta não desconectar. Para 4 contas ligadas, a estimativa é de 2,5 a 3 GB.
+A memória não cai muito no stand-by porque a página precisa continuar carregada para a conta não desconectar. As contas dividem o mesmo jogo, então as outras gastam menos que a primeira. Com 4 contas na tela de login, no Linux, o app gasta entre 1,1 e 1,35 GB, contra 1,8 GB com as contas separadas. Ainda não há medição com 4 contas caçando.
+
+Em troca, se uma conta trava, as outras param junto. Em cerca de um minuto o app recarrega todas.
+
+No Linux, as contas só dividem o jogo com o WebKitGTK 2.52 ou mais novo. O 2.50, do Ubuntu 22.04, quebra nesse modo, então ali cada conta continua no próprio processo: gasta como antes, e uma conta travada não para as outras.
 
 ## Privacidade e segurança
 

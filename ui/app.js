@@ -253,7 +253,7 @@ function renderViewportBg() {
     if (!s.running) {
       card.innerHTML = `
         <h3>Slot ${s.id} — ${slotDisplayName(s)}</h3>
-        <p>Sessão 100% isolada (cookies e login próprios). Desligado para economizar RAM até você iniciar.</p>
+        <p>Login próprio, separado das outras contas. Desligado para economizar RAM até você iniciar.</p>
         <button class="start-big-btn" data-start="${s.id}">▶ Iniciar Conta ${s.id}</button>
       `;
       card.querySelector("[data-start]").addEventListener("click", () => startSlot(s.id));
@@ -639,7 +639,7 @@ function wireEvents() {
   });
 
   $("btnReloadSlot").addEventListener("click", () => invoke("reload_slot", { slotId: state.focusedSlot }));
-  $("btnHomeSlot").addEventListener("click", () => invoke("navigate_slot", { slotId: state.focusedSlot, url: "https://pokeidle.io/" }));
+  $("btnHomeSlot").addEventListener("click", () => invoke("home_slot", { slotId: state.focusedSlot }));
 
   $("btnMuteSlot").addEventListener("click", async () => {
     const s = state.slots[state.focusedSlot - 1];
