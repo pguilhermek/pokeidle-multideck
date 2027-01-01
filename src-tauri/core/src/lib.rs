@@ -5,3 +5,4 @@ pub mod hunts;
 pub mod parser;
 pub mod watchdog;
 pub mod process;
+pub mod vote;

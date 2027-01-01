@@ -525,6 +525,7 @@ async function loadSettingsForm() {
   $("cfgAlertConflict").checked = cfg.alert_conflict;
   $("cfgAlertDisconnect").checked = cfg.alert_disconnect;
   $("cfgAlertBetterHunt").checked = cfg.alert_better_hunt;
+  $("cfgAlertVote").checked = cfg.alert_vote;
   $("cfgAutoReloadStuck").checked = cfg.auto_reload_stuck;
   $("cfgDesktopNotif").checked = cfg.desktop_notifications;
   $("cfgIdleMinutes").value = cfg.idle_alert_minutes;
@@ -545,6 +546,7 @@ async function saveSettingsForm() {
     alert_conflict: $("cfgAlertConflict").checked,
     alert_disconnect: $("cfgAlertDisconnect").checked,
     alert_better_hunt: $("cfgAlertBetterHunt").checked,
+    alert_vote: $("cfgAlertVote").checked,
     auto_reload_stuck: $("cfgAutoReloadStuck").checked,
     desktop_notifications: $("cfgDesktopNotif").checked,
     idle_alert_minutes: Math.max(1, Math.min(60, parseInt($("cfgIdleMinutes").value, 10) || 5)),

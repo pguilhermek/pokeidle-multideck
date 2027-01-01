@@ -2,6 +2,7 @@
 
 ## Próxima versão
 
+- **Lembrete da votação**: o app avisa, conta por conta, quando o voto do Vote & Ganhe libera. Ele só avisa, quem vota é você. Dá para desligar em ⚙️ Configurações.
 - **Botão Wiki**: a Wiki do próprio jogo em um painel ao lado das contas, com busca dentro de todos os capítulos. Ela vem direto do site, então acompanha as atualizações do jogo. Os números que o jogo só mostra depois do login aparecem como "?".
 - Em janela estreita, os botões do topo mostram só o ícone, em vez de sair da tela.
 

@@ -1,4 +1,5 @@
 use pokeidle_core::hunts::History;
+use pokeidle_core::vote::VoteRecord;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -20,6 +21,8 @@ pub struct AppConfig {
     pub alert_disconnect: bool,
     /// Avisa quando outra hunt já medida rende mais que a atual.
     pub alert_better_hunt: bool,
+    /// Lembra quando o voto do "Vote & Ganhe" libera.
+    pub alert_vote: bool,
     pub auto_reload_stuck: bool,
     pub desktop_notifications: bool,
     pub idle_alert_minutes: u64,
@@ -42,6 +45,7 @@ impl Default for AppConfig {
             alert_conflict: true,
             alert_disconnect: true,
             alert_better_hunt: true,
+            alert_vote: true,
             auto_reload_stuck: true,
             desktop_notifications: true,
             idle_alert_minutes: 5,
@@ -174,6 +178,21 @@ pub fn load_hunts() -> History {
 
 pub fn save_hunts(history: &History) -> Result<(), String> {
     write_whole(&hunts_path(), history)
+}
+
+fn votes_path() -> PathBuf {
+    app_data_root().join("votes.json")
+}
+
+pub fn load_votes() -> [VoteRecord; 4] {
+    fs::read_to_string(votes_path())
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_votes(votes: &[VoteRecord; 4]) -> Result<(), String> {
+    write_whole(&votes_path(), votes)
 }
 
 pub fn load_config() -> AppConfig {
