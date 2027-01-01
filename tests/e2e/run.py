@@ -367,7 +367,7 @@ def confere(d):
        and abs(h["xp_per_hour"] / 360e6 - 1) < 0.1 and abs(h["coins_per_hour"] / -360e3 - 1) < 0.1, hunts)
     hxh = d.get("hxh") or {}
     tela = hxh.get("conta1", "")
-    ok("HxH mostra a hunt medida ao lado do previsto", hxh.get("aberto") and "Larvitar Nv 290 · você está aqui" in tela and "Real, medido aqui" in tela and "medido ±" in tela, repr(tela))
+    ok("HxH mostra a hunt medida ao lado do previsto", hxh.get("aberto") and "Larvitar Nv 290 · você está aqui" in tela and re.search(r"Real, último", tela) and "medido ±" in tela, repr(tela))
     ok("o i do HxH mostra a conta com os números", re.search(r"\d × [\d.]+ × 4,48 = [\d.]+M XP/h", hxh.get("explica", "")), repr(hxh.get("explica")))
     aviso = d.get("registro") or ""
     salvo = Path(aviso.partition(": ")[2])

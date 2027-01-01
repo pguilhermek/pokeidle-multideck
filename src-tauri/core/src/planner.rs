@@ -108,8 +108,10 @@ pub struct Leg {
 pub struct Check {
     pub hunt: String,
     pub level: u32,
-    /// Nível médio do Pokemon durante a medida.
+    /// Nível médio do Pokemon durante a medida. O previsto também é para ele.
     pub pokemon_level: f64,
+    /// Tempo de caça da medida, de até uma hora.
+    pub secs: f64,
     pub predicted_xp: f64,
     pub measured_xp: f64,
     pub measured_margin: f64,
@@ -223,7 +225,12 @@ impl Scene<'_> {
         self.now.hunt.as_ref().is_some_and(|(h, l)| h == hunt && *l == level)
     }
 
-    /// Nível do Pokemon em uma medida. Nas de versões antigas, só dá para supor o de hoje.
+    /// A última hora de caça em cada hunt e dia, só com o Pokemon em campo.
+    fn lately(&self) -> Vec<Record> {
+        self.history.records.iter().filter(|r| self.is_mine(r)).filter_map(Record::lately).filter(Record::started).collect()
+    }
+
+    /// Nível do Pokemon em uma medida. Se o app não leu, só dá para supor o de hoje.
     fn level_in(&self, r: &Record) -> Option<f64> {
         r.pokemon_level().or((r.day == self.day).then_some(f64::from(self.now.active.level)))
     }
@@ -291,6 +298,7 @@ impl Planner {
             hunt: candidates[i].hunt.clone(),
             level: candidates[i].level,
             pokemon: now.active.name.clone(),
+            pokemon_level: Some(f64::from(now.active.level)),
             secs: 0.0,
             xp_per_hour: rates[i].xp * scene.bonus,
             coins_per_hour: Some(costs.profit(&candidates[i], &rates[i])),
@@ -343,8 +351,9 @@ impl Planner {
 
         // A medida que melhor mostra a força: a da hunt atual, ou a mais recente em outra. As fáceis por último.
         let easy = |r: &Record| r.per_hour(r.kills as f64) >= EASY_KILLS;
-        let usable = |r: &&Record| scene.is_mine(r) && r.started() && (by_card.is_none() || scene.level_in(r).is_some());
-        let measure = scene.history.records.iter().filter(usable).max_by_key(|r| {
+        let lately = scene.lately();
+        let usable = |r: &&Record| by_card.is_none() || scene.level_in(r).is_some();
+        let measure = lately.iter().filter(usable).max_by_key(|r| {
             (!easy(r), r.ready(), r.day == scene.day && scene.is_here(&r.hunt, r.level), r.day, r.hordes)
         });
         let by_measure = measure.zip(me).and_then(|(r, me)| {
@@ -411,8 +420,9 @@ impl Planner {
         };
         // Sem o nível do Pokemon na época, uma medida não diz nada sobre a força de hoje.
         let can_simulate = self.fighter.is_some();
-        let usable = |r: &Record| scene.is_mine(r) && (!can_simulate || scene.level_in(r).is_some());
-        let records: Vec<Record> = history.totals(usable).into_iter().filter(Record::started).collect();
+        let mut records = scene.lately();
+        records.retain(|r| !can_simulate || scene.level_in(r).is_some());
+        records.sort_by_key(|r| std::cmp::Reverse(r.day));
         // Se o jogo mudou o nível de uma hunt, a medida antiga não vale mais.
         for r in records.iter().filter(|r| history.areas.get(area_name(&r.hunt)).is_none_or(|a| a.level == r.level)) {
             add(&mut spots, &r.hunt, r.level);
@@ -426,15 +436,19 @@ impl Planner {
         let mut ratios: Vec<(usize, f64, f64, Check)> = Vec::new();
         for (hunt, level) in spots {
             let curves = self.curve(scene, &hunt, level, scene.day_type).zip(self.curve(scene, &hunt, level, None));
-            let mine: Vec<&Record> = history.records.iter().filter(|r| usable(r) && r.hunt == hunt && r.level == level).collect();
-            // A medida de hoje vale sozinha: nas antigas o Pokemon podia ter outro cartão ou outros golpes.
-            let today = mine.iter().find(|r| r.day == scene.day).map(|r| (*r).clone());
-            let exits_today = today.as_ref().map_or(0, |r| r.exits);
-            let today = today.filter(Record::ready);
-            let whole = today.clone().or_else(|| records.iter().find(|r| r.hunt == hunt && r.level == level).cloned());
-            let used = mine.iter().filter(|r| today.is_none() || r.day == scene.day);
+            // Vale o dia mais recente. Os anteriores só completam as 3 hordas.
+            let (mut whole, mut used): (Option<Record>, Vec<&Record>) = (None, Vec::new());
+            for r in records.iter().filter(|r| r.hunt == hunt && r.level == level) {
+                match &mut whole {
+                    Some(whole) if whole.ready() => break,
+                    Some(whole) => whole.absorb(r),
+                    None => whole = Some(r.clone()),
+                }
+                used.push(r);
+            }
+            let exits_today = used.iter().find(|r| r.day == scene.day).map_or(0, |r| r.exits);
             let (mut hours, mut calculated, mut kills, mut levels) = (0.0, 0.0, 0.0, 0.0);
-            for r in used.filter(|_| curves.is_some()) {
+            for r in used.into_iter().filter(|_| curves.is_some()) {
                 let Some(at) = scene.level_in(r) else { continue };
                 let Some(curve) = self.curve(scene, &hunt, level, history.day_types.get(&r.day).copied()) else { continue };
                 hours += r.secs / 3600.0;
@@ -447,6 +461,7 @@ impl Planner {
                     hunt: hunt.clone(),
                     level,
                     pokemon_level: levels / hours,
+                    secs: r.secs,
                     predicted_xp: calculated / hours * xp_per_kill(level) * scene.bonus,
                     measured_xp: kills / hours * xp_per_kill(level) * scene.bonus,
                     measured_margin: r.margin() * 100.0,
@@ -497,10 +512,10 @@ impl Planner {
 
     fn costs(&mut self, scene: &Scene) -> Costs {
         let Some(fighter) = &self.fighter else { return Costs(Vec::new()) };
-        let today = scene.history.records.iter().filter(|r| scene.is_mine(r) && r.ready() && r.day == scene.day);
+        let today = scene.lately().into_iter().filter(|r| r.ready() && r.day == scene.day);
         Costs(today.filter_map(|r| {
             let profit = r.coins_per_kill()?;
-            let level = scene.level_in(r).unwrap_or(f64::from(scene.now.active.level));
+            let level = scene.level_in(&r).unwrap_or(f64::from(scene.now.active.level));
             let toll = fighter.at_level(level).toll(&self.ground(scene, &r.hunt, r.level, scene.day_type), r.per_hour(r.kills as f64));
             let usual = Costs::usual(&toll);
             Some((usual, (coins_per_kill(r.level) - profit).max(0.0) / usual))
@@ -711,7 +726,7 @@ fn compact(n: f64) -> String {
 mod tests {
     use super::*;
     use crate::forecast::{Card, ZMove};
-    use crate::hunts::HORDE;
+    use crate::hunts::{Levels, Sample, Spot, HORDE};
     use crate::parser::{ActivePokemon, Area, XpBonus};
 
     /// 1/1/2027 às 9h em Brasília: faltam 9 horas para o dia do jogo virar.
@@ -762,14 +777,20 @@ mod tests {
         }
 
         fn mede_no_dia(&mut self, day: i64, hunt: &str, level: u32, hordes: u32, kills_h: f64, coins_h: f64) {
-            let kills = u64::from(hordes) * HORDE;
-            let pace = 3600.0 / kills_h;
-            self.history.records.push(Record {
-                trainer: "conta".into(), hunt: hunt.into(), level, pokemon: self.now.active.name.clone(), day,
-                secs: kills as f64 * pace, base_xp: kills as f64 * xp_per_kill(level), coins: (kills as f64 / kills_h * coins_h) as i64, kills,
-                hordes, pace: pace * f64::from(hordes), pace_squared: pace * pace * f64::from(hordes),
-                level_sum: f64::from(self.now.active.level) * kills as f64, level_kills: kills, ..Record::default()
-            });
+            (0..hordes).for_each(|_| self.caca(day, hunt, level, HORDE, kills_h, coins_h));
+        }
+
+        /// Alguns abates lidos de uma vez, pelo mesmo caminho das leituras de verdade.
+        fn caca(&mut self, day: i64, hunt: &str, level: u32, kills: u64, kills_h: f64, coins_h: f64) {
+            let secs = kills as f64 * 3600.0 / kills_h;
+            let sample = Sample {
+                spot: Spot { trainer: "conta".into(), hunt: hunt.into(), level, pokemon: self.now.active.name.clone() },
+                xp_bonus: 400.0, secs, xp: (kills as f64 * xp_per_kill(level) * 5.0) as u64, coins: Some((secs / 3600.0 * coins_h) as i64),
+                kills, away: false, pokemon_level: self.now.active.level, stronger: false, from: Levels::default(), to: Levels::default(),
+            };
+            let known = self.history.areas.clone();
+            self.history.add(sample, day);
+            self.history.areas = known;
         }
 
         fn olha(&mut self) -> Outlook {
@@ -845,15 +866,16 @@ mod tests {
         assert!(c.olha().route[0].at_level > nivel + 10);
     }
 
-    /// As 7 hunts que 4 contas de verdade mediram em um dia de Veneno: cada uma prevista sem a própria medida.
+    /// 8 hunts que 4 contas de verdade mediram em dois dias: cada uma prevista sem a própria medida.
     #[test]
     fn previsto_e_medido_em_hunts_de_verdade() {
         type Medida = (&'static str, u32, f64, u32, u32);
-        let contas: [(&str, &[Medida]); 4] = [
+        let contas: [(&str, &[Medida]); 5] = [
             ("Blastoise", &[("Larvitar", 290, 967.0, 560, 60)]),
             ("Charizard", &[("Forretress", 440, 390.0, 454, 20), ("Spinarak", 230, 923.0, 457, 20), ("Sunkern", 200, 996.0, 460, 3)]),
             ("Blastoise", &[("Slugma", 230, 740.0, 381, 8), ("Larvitar", 290, 719.0, 381, 20)]),
             ("Charizard", &[("Parasect", 50, 823.0, 84, 13)]),
+            ("Blastoise", &[("Numel", 500, 1_049.0, 946, 65)]),
         ];
         let mut erros = Vec::new();
         for (pokemon, medidas) in contas {
@@ -872,7 +894,7 @@ mod tests {
                 assert!(perto(check.predicted_xp, check.measured_xp, 0.12), "{pokemon}: {check:?}");
             }
         }
-        let medio = erros.iter().map(|(e, n)| e * n).sum::<f64>() / 7.0;
+        let medio = erros.iter().map(|(e, n)| e * n).sum::<f64>() / 8.0;
         assert!(medio < 5.0, "{medio} {erros:?}");
     }
 
@@ -943,10 +965,7 @@ mod tests {
         let previsto = rende(&c.olha(), "Sunkern").kills_per_hour;
         let comeca = |c: &mut Conta, kills: u64, kills_h: f64| {
             c.history.records.clear();
-            c.mede("Sunkern", 200, 1, kills_h, 0.0);
-            let r = &mut c.history.records[0];
-            (r.secs, r.base_xp, r.kills, r.hordes) = (kills as f64 * 3_600.0 / kills_h, kills as f64 * xp_per_kill(200), kills, 0);
-            (r.level_sum, r.level_kills) = (455.0 * kills as f64, kills);
+            c.caca(hoje(), "Sunkern", 200, kills, kills_h, 0.0);
             c.olha()
         };
         assert_eq!(comeca(&mut c, 2, previsto).check, None);
@@ -1072,18 +1091,50 @@ mod tests {
     }
 
     #[test]
-    fn medida_antiga_sem_o_nivel_nao_conta() {
-        // As versões até a 0.1.5 não guardavam o nível do Pokemon.
+    fn medida_de_versao_antiga_nao_conta() {
+        // As versões até a 0.1.6 somavam o dia inteiro, sem separar a caça recente.
         let mut c = Conta::nova("Charizard", 455, 458, &HUNTS).em("Spinarak", 230);
         let antes = c.olha();
         c.mede_no_dia(hoje() - 1, "Spinarak", 230, 40, 500.0, 0.0);
-        c.history.records[0].level_kills = 0;
+        c.history.records[0].recent.clear();
         assert_eq!(c.olha(), antes);
         // Os primeiros abates de hoje não herdam a certeza dela.
         c.mede("Spinarak", 230, 1, 800.0, 0.0);
-        c.history.records[1].hordes = 1;
         let check = c.olha().check.unwrap();
         assert!(!check.ready && check.kills == HORDE && check.measured_margin > 10.0, "{check:?}");
+    }
+
+    /// Uma conta de verdade: depois de 3.212 abates no mesmo dia a 955 por hora, a sessão aberta no jogo
+    /// mostrava 1.448 abates a 1.049 por hora. A média do dia, 982, dizia que tudo conferia.
+    #[test]
+    fn a_medida_acompanha_o_ritmo_de_agora() {
+        let mut c = Conta::nova("Blastoise", 927, 940, &[("Numel", 500), ("Camerupt", 700), ("Nincada", 500)]);
+        c.mede("Numel", 500, 3_212 / 16, 955.0, 0.0);
+        c.now.active.level = 946;
+        c.mede("Numel", 500, 1_448 / 16, 1_049.0, 0.0);
+        c.now.active.level = 952;
+        let o = c.olha();
+        let check = o.check.clone().unwrap();
+        let xp_h = |kills_h: f64| kills_h * xp_per_kill(500) * 5.0;
+        assert!(perto(check.measured_xp, xp_h(1_049.0), 0.001) && check.pokemon_level == 946.0 && check.secs <= 3_660.0, "{check:?}");
+        assert!(perto(rende(&o, "Numel").xp_per_hour, xp_h(1_049.0), 0.015), "{:?}", o.ranking);
+        // Quando o ritmo muda, a medida acompanha: em 20 minutos já anda, em uma hora só vale o novo.
+        c.mede("Numel", 500, 20, 1_100.0, 0.0);
+        let logo = c.olha().check.unwrap().measured_xp;
+        assert!(logo > xp_h(1_060.0) && logo < xp_h(1_080.0), "{logo}");
+        c.mede("Numel", 500, 55, 1_100.0, 0.0);
+        assert!(perto(c.olha().check.unwrap().measured_xp, xp_h(1_100.0), 0.001));
+    }
+
+    #[test]
+    fn o_dia_mais_recente_vale_mais_que_os_antigos() {
+        let mut c = Conta::nova("Charizard", 455, 458, &HUNTS).em("Spinarak", 230);
+        c.mede_no_dia(hoje() - 5, "Spinarak", 230, 40, 600.0, 0.0);
+        c.mede_no_dia(hoje() - 1, "Spinarak", 230, 10, 900.0, 0.0);
+        let medido = |c: &mut Conta| c.olha().check.unwrap().measured_xp / xp_per_kill(230) / 5.0;
+        assert!(perto(medido(&mut c), 900.0, 0.001));
+        c.mede("Spinarak", 230, 3, 950.0, 0.0);
+        assert!(perto(medido(&mut c), 950.0, 0.001));
     }
 
     #[test]

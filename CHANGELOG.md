@@ -1,7 +1,11 @@
 # Versões
 
-## Próxima versão
+## 0.1.7
 
+- **O HxH agora mede só a última hora de caça.** Antes ele juntava o dia inteiro, e as horas em que o Pokemon rendia menos puxavam para baixo o XP/h de agora e o nível da próxima troca. Em uma conta de verdade, ele mostrava 362M de XP/h quando o jogo já dava 386M.
+- O previsto e o real do painel são do mesmo tempo de caça e do mesmo nível do Pokemon. Se o cartão ou os golpes dele mudam, a medida recomeça.
+- "O previsto confere com o real" só aparece quando a diferença cabe na margem da medida.
+- A lista das hunts já medidas mostra a última vez em cada uma, com o nível do Pokemon, em vez da média de 30 dias.
 - **Registro do HxH.** A cada 5 minutos de caça, o app grava uma linha por conta com o calculado e o real de cada fórmula que ele usa: XP/h, abates, Coins, XP e ouro de cada abate, tempo de cada abate, HP, XP do nível, Nota, Shield e a próxima troca de hunt. Serve para achar onde o cálculo erra e corrigir a fórmula.
 - **💾 Salvar registro em Downloads**, no fim do painel do HxH, junta tudo em um arquivo que abre no Excel. O arquivo fica só no seu computador, sem nick, senha nem apelido de Pokemon. Com 4 contas o dia inteiro, são cerca de 500 KB por dia, com limite de 16 MB.
 
