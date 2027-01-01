@@ -459,7 +459,7 @@ function nextSwitch(s, o) {
   if (to > from) {
     notes.push(`O nível ainda pode mudar, entre ${from <= o.pokemon_level ? "agora" : `o Nv ${from}`} e o Nv ${to}. Perto da troca as duas hunts rendem quase o mesmo.`);
     const target = o.ranking.find((h) => h.hunt === leg.hunt && h.level === leg.level);
-    if (wide && target?.source !== "measured") notes.push(`Caçar uns 10 minutos em ${leg.hunt} diminui essa dúvida, e vale para todas as contas com um ${o.pokemon} igual.`);
+    if (wide && target?.source !== "measured") notes.push(`Caçar um pouco em ${leg.hunt} diminui essa dúvida, e vale para todas as contas com um ${o.pokemon} igual.`);
   }
   if (notes.length) box.append(el("span", "hunt-detail", notes.join(" ")));
   return box;
@@ -520,7 +520,7 @@ function renderHxhInfo(o) {
   lines.push(el("p", "", "A luta é simulada golpe a golpe com as fórmulas da Poképédia: nível, IV, qualidade e potência do seu Pokemon, os golpes dele com o tempo de recarga, a vantagem de tipo, a tipagem do dia e a vida e a defesa dos selvagens. O XP de cada abate depende só do nível da hunt."));
   const own = o?.checked_hunts
     ? `${o.checked_hunts === 1 ? "Na hunt que esta conta já mediu" : `Nas ${o.checked_hunts} hunts que esta conta já mediu`}, o previsto errou ${fmtNumber(o.average_error, 1)}% em média.`
-    : "Em 8 hunts de contas de verdade, o previsto errou 4% em média e 11% no pior caso.";
+    : "Em 12 medidas de contas de verdade, o previsto errou 4% em média e 11% no pior caso.";
   lines.push(el("p", "", `${own} O que a conta mede corrige as próximas previsões, dela e das outras contas com um Pokemon igual.`));
   $("hxhInfo").replaceChildren(...lines);
 }

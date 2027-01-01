@@ -32,9 +32,12 @@ const BURST: f64 = 5.0;
 /// Ao abrir, a página recebe de uma vez os abates feitos enquanto ela estava fechada. Por este tempo, mais
 /// abates do que dá para fazer só andando não contam.
 const OPENING_SECS: f64 = 30.0;
-/// Quanto de caça entra na medida que corrige o cálculo. O Pokemon muda de nível e de golpes, então o que
-/// ele rendia horas atrás não mostra o que ele rende agora.
+/// Quanto de caça entra na medida que o painel mostra ao lado do previsto.
 const RECENT_SECS: f64 = 3_600.0;
+/// Quanto de caça pode corrigir o cálculo, enquanto o ritmo for o mesmo da última hora.
+const SETTLED_SECS: f64 = 4.0 * RECENT_SECS;
+/// O ritmo pode mudar este tanto de uma hora para outra só pelos níveis que o Pokemon sobe.
+const USUAL_DRIFT: f64 = 0.03;
 /// A medida recente anda em pedaços deste tamanho.
 const BLOCK_SECS: f64 = 300.0;
 
@@ -294,14 +297,45 @@ pub(crate) struct Record {
     /// Horda que ainda não fechou.
     pub open_secs: f64,
     pub open_kills: u64,
-    /// A última hora de caça, do pedaço mais antigo para o mais novo. As versões até a 0.1.6 não guardavam.
+    /// As últimas 4 horas de caça, do pedaço mais antigo para o mais novo. As versões até a 0.1.6 não guardavam.
     pub recent: Vec<Block>,
 }
 
 impl Record {
-    /// Só a última hora de caça, com o nível que o Pokemon tinha nela. É o que corrige o cálculo.
+    /// Só a última hora de caça, com o nível que o Pokemon tinha nela.
     pub fn lately(&self) -> Option<Record> {
-        let (secs, kills) = self.recent.iter().fold((0.0, 0), |(secs, kills), b| (secs + b.secs, kills + b.kills));
+        self.piece(self.hour_before(self.recent.len())..self.recent.len())
+    }
+
+    /// A caça que corrige o cálculo: a última hora e as que vieram antes dela no mesmo ritmo. Quanto mais
+    /// longa, menos a sorte pesa, mas um ritmo antigo diferente não mostra o que o Pokemon rende agora.
+    pub fn settled(&self) -> Option<Record> {
+        let end = self.recent.len();
+        let mut start = self.hour_before(end);
+        let mut whole = self.piece(start..end)?;
+        while start > 0 {
+            let from = self.hour_before(start);
+            if !self.piece(from..start).is_some_and(|older| whole.has_pace_of(&older)) {
+                break;
+            }
+            start = from;
+            whole = self.piece(start..end)?;
+        }
+        Some(whole)
+    }
+
+    /// Onde começa a hora de caça que termina no pedaço `end`.
+    fn hour_before(&self, end: usize) -> usize {
+        let mut secs = 0.0;
+        (0..end).rev().find(|&i| {
+            secs += self.recent[i].secs;
+            secs >= RECENT_SECS
+        }).unwrap_or(0)
+    }
+
+    fn piece(&self, blocks: std::ops::Range<usize>) -> Option<Record> {
+        let recent = self.recent[blocks].to_vec();
+        let (secs, kills) = recent.iter().fold((0.0, 0), |(secs, kills), b| (secs + b.secs, kills + b.kills));
         if kills == 0 || self.kills == 0 {
             return None;
         }
@@ -317,8 +351,17 @@ impl Record {
             hordes,
             pace: self.pace * of_hordes,
             pace_squared: self.pace_squared * of_hordes,
+            recent,
             ..self.clone()
         })
+    }
+
+    /// A diferença de ritmo para outro trecho da mesma caça cabe na sorte e nos níveis que o Pokemon subiu.
+    fn has_pace_of(&self, other: &Record) -> bool {
+        let hordes = |r: &Record| r.kills as f64 / HORDE as f64;
+        let luck = self.spread() * (1.0 / hordes(self) + 1.0 / hordes(other)).sqrt();
+        let ratio = other.per_hour(other.kills as f64) / self.per_hour(self.kills as f64);
+        (ratio - 1.0).abs() <= USUAL_DRIFT + 2.0 * luck
     }
 
     /// Soma outro dia da mesma hunt.
@@ -346,7 +389,7 @@ impl Record {
             block.level_sum += f64::from(sample.pokemon_level) * sample.kills as f64;
             block.level_kills += sample.kills;
         }
-        let mut extra = self.recent.iter().map(|b| b.secs).sum::<f64>() - RECENT_SECS;
+        let mut extra = self.recent.iter().map(|b| b.secs).sum::<f64>() - SETTLED_SECS;
         while extra >= self.recent[0].secs {
             extra -= self.recent.remove(0).secs;
         }
@@ -375,7 +418,7 @@ impl Record {
         Some(self.coins_per_kill()? * self.per_hour(self.kills as f64))
     }
 
-    /// Nível médio do Pokemon na última hora de caça.
+    /// Nível médio do Pokemon na caça recente.
     pub fn pokemon_level(&self) -> Option<f64> {
         let (sum, kills) = self.recent.iter().fold((0.0, 0), |(sum, kills), b| (sum + b.level_sum, kills + b.level_kills));
         (kills > 0).then(|| sum / kills as f64)
@@ -383,14 +426,19 @@ impl Record {
 
     /// Margem de erro do ritmo medido, com 90% de confiança.
     pub fn margin(&self) -> f64 {
+        let hordes = if self.ready() { f64::from(self.hordes) } else { self.kills.max(1) as f64 / HORDE as f64 };
+        1.65 * self.spread() / hordes.sqrt()
+    }
+
+    /// Quanto o ritmo varia de uma horda para outra nesta caça.
+    fn spread(&self) -> f64 {
         if !self.ready() {
-            return 1.65 * USUAL_SPREAD * (HORDE as f64 / self.kills.max(1) as f64).sqrt();
+            return USUAL_SPREAD;
         }
-        let n = f64::from(self.hordes.max(1));
+        let n = f64::from(self.hordes);
         let mean = self.pace / n;
         let spread = if mean > 0.0 { (self.pace_squared - n * mean * mean).max(0.0) / (mean * mean) } else { 0.0 };
-        let variance = (3.0 * USUAL_SPREAD.powi(2) + spread) / (3.0 + n - 1.0);
-        1.65 * (variance / n).sqrt()
+        ((3.0 * USUAL_SPREAD.powi(2) + spread) / (3.0 + n - 1.0)).sqrt()
     }
 }
 
@@ -828,7 +876,7 @@ mod tests {
     }
 
     #[test]
-    fn so_a_ultima_hora_de_caca_corrige_o_calculo() {
+    fn o_real_do_painel_e_o_da_ultima_hora_de_caca() {
         let mut c = Conta::em("Larvitar · nível 290");
         c.le(0);
         c.caca(200, 1_000, 10);
@@ -842,9 +890,44 @@ mod tests {
         let (abates, segundos) = ritmo(&c).unwrap();
         assert!(abates == 0.2 && (3_300.0..=3_600.0).contains(&segundos), "{abates} {segundos}");
         let dia = &c.history.records[0];
-        assert!(dia.kills == 1_920 && dia.recent.len() <= 13, "{}", dia.recent.len());
+        assert!(dia.kills == 1_920 && dia.recent.len() <= 49, "{}", dia.recent.len());
         assert_eq!(dia.lately().unwrap().base_xp, 1_000.0 / 2.0 * dia.lately().unwrap().kills as f64);
         assert_eq!(c.resumo()[0].kills_per_hour.round(), 720.0);
+    }
+
+    #[test]
+    fn horas_no_mesmo_ritmo_se_somam_e_as_de_outro_ritmo_nao() {
+        // Abates por hora em cada hora de caça, e quantas delas corrigem o cálculo.
+        for (horas, somadas) in [
+            // Uma noite de verdade: só a sorte e alguns níveis separam uma hora da outra.
+            (&[1_041.0, 1_052.0, 1_048.0, 1_068.0, 1_067.0, 1_066.0][..], 4.0),
+            // Uma conta de verdade rendeu 955 por três horas, e depois 1.049.
+            (&[955.0, 955.0, 955.0, 1_049.0][..], 1.0),
+            (&[700.0, 1_049.0, 1_049.0][..], 2.0),
+            (&[1_049.0][..], 1.0),
+        ] {
+            let mut r = Record::default();
+            for ritmo in horas {
+                let kills = HORDE;
+                let secs = kills as f64 * 3600.0 / ritmo;
+                for i in 0..(ritmo / kills as f64) as u32 {
+                    // Cada horda varia 6%, como nessas contas.
+                    let secs = secs * if i % 2 == 0 { 0.94 } else { 1.06 };
+                    let spot = Spot { trainer: String::new(), hunt: String::new(), level: 500, pokemon: String::new() };
+                    r.add_recent(&Sample {
+                        spot, xp_bonus: 0.0, secs, xp: 0, coins: None, kills, away: false, pokemon_level: 900, build: None,
+                        from: Levels::default(), to: Levels::default(),
+                    });
+                    r.kills += kills;
+                    r.hordes += 1;
+                    r.pace += secs / kills as f64;
+                    r.pace_squared += (secs / kills as f64).powi(2);
+                }
+            }
+            let (usada, ultima) = (r.settled().unwrap(), r.lately().unwrap());
+            assert!((usada.secs / 3600.0 - somadas).abs() < 0.15, "{horas:?}: {}", usada.secs / 3600.0);
+            assert!(ultima.secs < 3_950.0 && usada.margin() <= ultima.margin(), "{} {}", ultima.secs, usada.margin());
+        }
     }
 
     #[test]

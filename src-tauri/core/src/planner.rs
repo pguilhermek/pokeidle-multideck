@@ -8,9 +8,12 @@ use crate::hunts::{area_name, build_of, game_day, secs_left_today, History, Hunt
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 
-/// Erro típico do cálculo feito com o cartão. Nas 7 hunts conferidas em contas de verdade foi de 4%, com 9%
-/// no pior caso.
+/// Erro típico do cálculo feito com o cartão. Em 12 medidas de contas de verdade foi de 4%, com 9% no pior
+/// caso.
 const CARD_ERROR: f64 = 0.05;
+/// Quanto o acerto do cálculo em uma hunt muda com o nível do Pokemon: 1% a cada 5% de nível. No registro de
+/// uma noite inteira, duas contas com o mesmo Pokemon ficaram 4% uma da outra com 12% de nível entre elas.
+const LEVEL_ERROR: f64 = 0.2;
 /// Parte do erro que se repete em todas as hunts de uma conta, como a demora para andar e recarregar.
 const SHARED_ERROR: f64 = 0.03;
 /// O mesmo quando a força sai de uma medida, e não do cartão.
@@ -21,6 +24,9 @@ const CONFIDENCE: f64 = 1.65;
 const CARD_TRUST: f64 = 0.15;
 /// Vantagem em XP/h a partir da qual vale trocar: o bastante para a recomendação não ir e voltar.
 const LEAD: f64 = 0.01;
+/// Vantagem que a outra hunt precisa ter um pouco adiante. Duas hunts quase empatadas em todos os níveis não
+/// pagam uma troca.
+const LEAD_AHEAD: f64 = 0.02;
 /// Neste ritmo quase todo selvagem cai no primeiro golpe, e a medida só mostra a força mínima do Pokemon.
 const EASY_KILLS: f64 = 850.0;
 /// Nenhuma hunt passa deste ritmo, que é o de só andar de um selvagem até o próximo.
@@ -166,12 +172,11 @@ struct Candidate {
     level: u32,
     /// Simulações dela no dia de hoje e em um dia comum. Vazio quando o app não sabe calcular a hunt.
     curves: Option<(usize, usize)>,
-    /// XP, Coins e abates por hora medidos, para quando não há cálculo.
-    only_measured: (f64, f64, f64),
-    /// Quanto multiplicar o cálculo, pelo que a conta mediu.
-    factor: f64,
-    /// Erro típico do resultado.
-    error: f64,
+    /// O que foi medido, para quando não há cálculo.
+    only_measured: Rate,
+    coins_measured: f64,
+    /// O que já se mediu nela, para corrigir o cálculo.
+    notes: Vec<Note>,
     /// Já foi medida com 3 hordas ou mais.
     measured: bool,
     known_kills: u64,
@@ -183,10 +188,54 @@ impl Candidate {
         format!("{} Nv {}", self.hunt, self.level)
     }
 
-    /// Vantagem que `self` precisa ter sobre `here` para valer a troca. Entre duas hunts já medidas, cada
-    /// abate muda um pouco a conta, e uma vantagem pequena demais faria a recomendação ir e voltar.
-    fn lead_over(&self, here: &Candidate) -> f64 {
-        if self.measured && here.measured { LEAD.max(0.5 * self.error.hypot(here.error)) } else { LEAD }
+}
+
+/// Uma medida ao lado do cálculo para as mesmas horas.
+#[derive(Debug, Clone, Copy)]
+struct Note {
+    /// Nível do Pokemon na medida, em logaritmo.
+    level: f64,
+    /// Medido dividido pelo calculado, em logaritmo.
+    ratio: f64,
+    /// Erro típico da medida.
+    noise: f64,
+}
+
+/// O que as medidas de uma hunt dizem sobre um nível do Pokemon: a razão e o quadrado do erro dela. Vale mais
+/// a medida feita perto desse nível, seja desta conta ou de outra com um Pokemon igual.
+fn at_level(notes: &[Note], level: f64) -> Option<(f64, f64)> {
+    let (sum, weight) = notes.iter().fold((0.0, 0.0), |(sum, weight), n| {
+        let w = 1.0 / (n.noise.powi(2) + (LEVEL_ERROR * (level.ln() - n.level)).powi(2)).max(1e-6);
+        (sum + w * n.ratio, weight + w)
+    });
+    (weight > 0.0).then(|| (sum / weight, 1.0 / weight))
+}
+
+/// Como corrigir o cálculo com as medidas.
+#[derive(Default)]
+struct Correction {
+    /// Quadrado do erro típico que é de cada hunt.
+    own: f64,
+    /// As medidas de cada hunt medida.
+    notes: Vec<Vec<Note>>,
+}
+
+impl Correction {
+    /// A parte do erro que é da conta inteira e aparece em todas as medidas dela, e o quadrado da dúvida.
+    fn shared(&self, level: f64, skip: Option<usize>) -> (f64, f64) {
+        let known = self.notes.iter().enumerate().filter(|(i, _)| Some(*i) != skip).filter_map(|(_, n)| at_level(n, level));
+        let (sum, weight) = known.fold((0.0, SHARED_ERROR.powi(-2)), |(sum, weight), (ratio, noise)| {
+            let w = 1.0 / (self.own + noise);
+            (sum + ratio * w, weight + w)
+        });
+        (sum / weight, 1.0 / weight)
+    }
+
+    /// Quanto multiplicar o cálculo de uma hunt em um nível, e o erro típico do resultado.
+    fn of(&self, notes: &[Note], level: f64, (mean, doubt): (f64, f64)) -> (f64, f64) {
+        let Some((ratio, noise)) = at_level(notes, level) else { return (mean.exp(), (self.own + doubt).sqrt()) };
+        let weight = self.own / (self.own + noise);
+        ((mean + weight * (ratio - mean)).exp(), (weight * noise).sqrt().max(0.01))
     }
 }
 
@@ -229,6 +278,8 @@ struct Rate {
     xp: f64,
     kills: f64,
     toll: Toll,
+    /// Erro típico.
+    error: f64,
 }
 
 /// O que a conta é agora.
@@ -259,11 +310,11 @@ impl Scene<'_> {
             && !self.history.day_types.get(&r.day).is_some_and(|d| self.history.wild(&r.hunt).iter().any(|w| w.has_type(*d)))
     }
 
-    /// A última hora de caça em cada hunt e dia, com o Pokemon em campo ou com um igual em outra conta. Da
-    /// mais recente para a mais antiga.
-    fn lately(&self) -> Vec<Record> {
+    /// A caça recente em cada hunt e dia, com o Pokemon em campo ou com um igual em outra conta. Da mais
+    /// recente para a mais antiga.
+    fn known(&self, recent: fn(&Record) -> Option<Record>) -> Vec<Record> {
         let known = self.history.records.iter().filter(|r| self.is_mine(r) || self.is_twin(r));
-        let mut list: Vec<Record> = known.filter_map(Record::lately).filter(Record::started).collect();
+        let mut list: Vec<Record> = known.filter_map(recent).filter(Record::started).collect();
         list.sort_by_key(|r| std::cmp::Reverse(r.day));
         list
     }
@@ -289,7 +340,7 @@ impl Costs {
     }
 
     fn profit(&self, c: &Candidate, rate: &Rate) -> f64 {
-        if c.curves.is_none() { c.only_measured.1 } else { rate.kills * (coins_per_kill(c.level) - self.per_kill(&rate.toll)) }
+        if c.curves.is_none() { c.coins_measured } else { rate.kills * (coins_per_kill(c.level) - self.per_kill(&rate.toll)) }
     }
 }
 
@@ -302,10 +353,13 @@ pub struct Planner {
     measure_noise: Option<f64>,
     curves: Vec<Curve>,
     index: HashMap<CurveKey, usize>,
+    correction: Correction,
     /// Avisos já dados: qual, para qual hunt e em que dia do jogo.
     warned: HashSet<(&'static str, String, i64)>,
     /// Troca recomendada agora e desde quando.
     steady: Option<(String, i64)>,
+    /// Hunt em que a conta está e a que o app recomenda no lugar dela.
+    chosen: Option<(String, String)>,
 }
 
 impl Planner {
@@ -333,7 +387,13 @@ impl Planner {
         }
         let rates = self.rates(&candidates, here, moment, 0.0);
         let ahead = self.rates(&candidates, here, Moment { level: level * LOOK_AHEAD, ..moment }, 0.0);
-        let best = choose(&candidates, &rates, &ahead, here, now.trainer_level);
+        // Enquanto a outra hunt render mais, a recomendação fica: a sorte de alguns abates não pode apagá-la.
+        let kept = self.chosen.take().zip(here).and_then(|((from, to), h)| {
+            let still = |i: usize| candidates[i].label() == to && rates[i].xp > rates[h].xp && candidates[i].level <= now.trainer_level;
+            (candidates[h].label() == from).then(|| (0..candidates.len()).find(|&i| still(i))).flatten()
+        });
+        let best = choose(&candidates, &rates, &ahead, here, now.trainer_level).or(kept);
+        self.chosen = here.zip(best).map(|(h, b)| (candidates[h].label(), candidates[b].label()));
         let route = self.route(&scene, &candidates, moment, best.or(here), &costs);
         let summary = |i: usize| HuntSummary {
             hunt: candidates[i].hunt.clone(),
@@ -346,7 +406,7 @@ impl Planner {
             kills_per_hour: rates[i].kills,
             exits: 0,
             source: if candidates[i].measured { "measured" } else { "calculated" },
-            margin: candidates[i].error * CONFIDENCE * 100.0,
+            margin: rates[i].error * CONFIDENCE * 100.0,
             xp_per_kill: xp_per_kill(candidates[i].level),
             known_kills: candidates[i].known_kills,
         };
@@ -393,7 +453,7 @@ impl Planner {
 
         // A medida que melhor mostra a força: a da hunt atual, ou a mais recente em outra. As fáceis por último.
         let easy = |r: &Record| r.per_hour(r.kills as f64) >= EASY_KILLS;
-        let lately = scene.lately();
+        let lately = scene.known(Record::lately);
         // O cartão já diz a força: só 3 hordas bastam para desmentir. Poucos abates podem ser sorte.
         let usable = |r: &&Record| by_card.is_none() && scene.is_mine(r) || r.ready() && scene.level_in(r).is_some();
         let measure = lately.iter().filter(usable).max_by_key(|r| {
@@ -478,8 +538,14 @@ impl Planner {
         };
         // Sem o nível do Pokemon na época, uma medida não diz nada sobre a força de hoje.
         let can_simulate = self.fighter.is_some();
-        let mut records = scene.lately();
-        records.retain(|r| if can_simulate { scene.level_in(r).is_some() } else { scene.is_mine(r) });
+        let known = |recent| {
+            let mut records = scene.known(recent);
+            records.retain(|r| if can_simulate { scene.level_in(r).is_some() } else { scene.is_mine(r) });
+            records
+        };
+        let records = known(Record::settled);
+        // O previsto fica ao lado do que a conta mediu há pouco, que é o que ela vê no jogo.
+        let lately = known(Record::lately);
         // Se o jogo mudou o nível de uma hunt, a medida antiga não vale mais.
         for r in records.iter().filter(|r| history.areas.get(area_name(&r.hunt)).is_none_or(|a| a.level == r.level)) {
             add(&mut spots, &r.hunt, r.level);
@@ -489,48 +555,55 @@ impl Planner {
         }
 
         let mut candidates = Vec::new();
-        // Medido dividido pelo calculado, em logaritmo, e o erro da medida.
-        let mut ratios: Vec<(usize, f64, f64)> = Vec::new();
-        // O que esta conta mediu em cada hunt, e de qual das razões acima não tirar o previsto.
+        let mut notes: Vec<Vec<Note>> = Vec::new();
+        // O que esta conta mediu em cada hunt, e de qual das medidas acima não tirar o previsto.
         let mut checks: Vec<(usize, Check)> = Vec::new();
         for (hunt, level) in spots {
             let curves = self.curve(scene, &hunt, level, scene.day_type).zip(self.curve(scene, &hunt, level, None));
-            let here: Vec<&Record> = records.iter().filter(|r| r.hunt == hunt && r.level == level).collect();
-            let mine: Vec<&Record> = here.iter().copied().filter(|r| scene.is_mine(r)).collect();
+            let in_here = |r: &&Record| r.hunt == hunt && r.level == level;
+            let here: Vec<&Record> = records.iter().filter(in_here).collect();
+            let mine: Vec<&Record> = lately.iter().filter(in_here).filter(|r| scene.is_mine(r)).collect();
             let exits_today = mine.iter().find(|r| r.day == scene.day).map_or(0, |r| r.exits);
             // Sem o cálculo para descontar o nível, a medida de outra conta não serve.
             let whole = newest(if curves.is_some() { &here } else { &mine });
-            if let Some((r, used)) = whole.as_ref().filter(|_| curves.is_some()) {
-                let tally = self.tally(scene, used);
-                if tally.calculated > 0.0 {
-                    if let Some((r, used)) = newest(&mine) {
-                        let Tally { hours, calculated, kills, level_hours } = self.tally(scene, &used);
-                        checks.push((ratios.len(), Check {
-                            hunt: hunt.clone(),
-                            level,
-                            pokemon_level: level_hours / hours,
-                            secs: r.secs,
-                            predicted_xp: calculated / hours * xp_per_kill(level) * scene.bonus,
-                            measured_xp: kills / hours * xp_per_kill(level) * scene.bonus,
-                            measured_margin: r.margin() * 100.0,
-                            kills: r.kills,
-                            ready: r.ready(),
-                        }));
-                    }
-                    ratios.push((candidates.len(), (tally.kills / tally.calculated).ln(), r.margin() / CONFIDENCE));
+            let mut measures = Vec::new();
+            for r in whole.iter().filter(|_| curves.is_some()).flat_map(|(_, used)| used) {
+                let t = self.tally(scene, &[r]);
+                if t.calculated > 0.0 {
+                    measures.push(Note { level: (t.level_hours / t.hours).ln(), ratio: (t.kills / t.calculated).ln(), noise: r.margin() / CONFIDENCE });
                 }
+            }
+            if !measures.is_empty() {
+                if let Some((r, used)) = newest(&mine) {
+                    let Tally { hours, calculated, kills, level_hours } = self.tally(scene, &used);
+                    checks.push((notes.len(), Check {
+                        hunt: hunt.clone(),
+                        level,
+                        pokemon_level: level_hours / hours,
+                        secs: r.secs,
+                        predicted_xp: calculated / hours * xp_per_kill(level) * scene.bonus,
+                        measured_xp: kills / hours * xp_per_kill(level) * scene.bonus,
+                        measured_margin: r.margin() * 100.0,
+                        kills: r.kills,
+                        ready: r.ready(),
+                    }));
+                }
+                notes.push(measures.clone());
             }
             let whole = whole.map(|(r, _)| r);
             if curves.is_none() && whole.is_none() {
                 continue;
             }
             candidates.push(Candidate {
-                only_measured: whole.as_ref().map_or((0.0, 0.0, 0.0), |r| (r.per_hour(r.base_xp), r.coins_per_hour().unwrap_or(0.0), r.per_hour(r.kills as f64))),
-                error: whole.as_ref().map_or(0.0, |r| r.margin() / CONFIDENCE),
+                only_measured: whole.as_ref().map_or(Rate::default(), |r| {
+                    let (xp, kills) = (r.per_hour(r.base_xp), r.per_hour(r.kills as f64));
+                    Rate { xp, kills, error: r.margin() / CONFIDENCE, ..Rate::default() }
+                }),
+                coins_measured: whole.as_ref().and_then(Record::coins_per_hour).unwrap_or(0.0),
+                notes: measures,
                 measured: whole.as_ref().is_some_and(Record::ready),
                 known_kills: whole.as_ref().map_or(0, |r| r.kills),
                 exits_today,
-                factor: 1.0,
                 curves,
                 hunt,
                 level,
@@ -539,28 +612,18 @@ impl Planner {
 
         // Parte do erro é da conta inteira, e aparece em todas as medidas dela. O resto é de cada hunt.
         let own = self.measure_noise.map_or(CARD_ERROR, |noise| MEASURE_ERROR.hypot(noise)).powi(2) - SHARED_ERROR.powi(2);
-        let shared = |skip: Option<usize>| {
-            let used = ratios.iter().enumerate().filter(|(i, _)| Some(*i) != skip).map(|(_, r)| (r.1, 1.0 / (own + r.2 * r.2)));
-            let (sum, weight) = used.fold((0.0, SHARED_ERROR.powi(-2)), |(s, w), (ratio, weight)| (s + ratio * weight, w + weight));
-            (sum / weight, 1.0 / weight)
-        };
-        let (mean, doubt) = shared(None);
-        for c in candidates.iter_mut().filter(|c| c.curves.is_some()) {
-            (c.factor, c.error) = (mean.exp(), (own + doubt).sqrt());
-        }
-        for (i, ratio, noise) in &ratios {
-            let weight = own / (own + noise * noise);
-            candidates[*i].factor = (mean + weight * (ratio - mean)).exp();
-            candidates[*i].error = (weight.sqrt() * noise).max(0.01);
-        }
+        self.correction = Correction { own, notes };
         // O previsto de cada hunt não usa a medida dela, só as das outras: é o que o app dizia antes da troca.
-        let checks = checks.into_iter().map(|(i, check)| Check { predicted_xp: check.predicted_xp * shared(Some(i)).0.exp(), ..check }).collect();
+        let checks = checks.into_iter().map(|(i, check)| {
+            let (mean, _) = self.correction.shared(check.pokemon_level, Some(i));
+            Check { predicted_xp: check.predicted_xp * mean.exp(), ..check }
+        }).collect();
         (candidates, checks)
     }
 
     fn costs(&mut self, scene: &Scene) -> Costs {
         let Some(fighter) = &self.fighter else { return Costs(Vec::new()) };
-        let today = scene.lately().into_iter().filter(|r| r.ready() && r.day == scene.day && scene.is_mine(r));
+        let today = scene.known(Record::lately).into_iter().filter(|r| r.ready() && r.day == scene.day && scene.is_mine(r));
         Costs(today.filter_map(|r| {
             let profit = r.coins_per_kill()?;
             let level = scene.level_in(&r).unwrap_or(f64::from(scene.now.active.level));
@@ -574,23 +637,24 @@ impl Planner {
     /// ritmo máximo passaria de `floor`.
     fn rates(&mut self, candidates: &[Candidate], here: Option<usize>, moment: Moment, floor: f64) -> Vec<Rate> {
         let fighter = self.fighter.as_ref().map(|f| f.at_level(moment.level));
+        let shared = self.correction.shared(moment.level, None);
         let mut rates = vec![Rate::default(); candidates.len()];
         for (i, c) in candidates.iter().enumerate() {
             let Some((with_day, without)) = c.curves else {
-                let (xp, _, kills) = c.only_measured;
-                rates[i] = Rate { xp, kills, toll: Toll::default() };
+                rates[i] = c.only_measured;
                 continue;
             };
             let xp = xp_per_kill(c.level);
-            if MAX_KILLS * xp * c.factor < floor {
+            let (factor, error) = self.correction.of(&c.notes, moment.level, shared);
+            if MAX_KILLS * xp * factor < floor {
                 continue;
             }
             let curve = if moment.today { with_day } else { without };
-            let kills = self.kills(curve, moment.level) * c.factor;
+            let kills = self.kills(curve, moment.level) * factor;
             let Some(fighter) = fighter.as_ref().filter(|_| kills > 0.0) else { continue };
             let toll = fighter.toll(&self.curves[curve].ground, kills);
             if Some(i) == here || !toll.is_deadly() && toll.worst_hit <= moment.hardest {
-                rates[i] = Rate { xp: kills * xp, kills, toll };
+                rates[i] = Rate { xp: kills * xp, kills, toll, error };
             }
         }
         rates
@@ -627,7 +691,7 @@ impl Planner {
             let moment = Moment { level, today: secs < scene.secs_left_today, ..start_at };
             let floor = self.rates(&candidates[current..=current], Some(0), moment, 0.0)[0].xp;
             let rates = self.rates(candidates, Some(current), moment, floor);
-            if choose(candidates, &rates, &rates, Some(current), trainer_level).is_none() {
+            if !(0..candidates.len()).any(|i| wins(candidates, &rates, Some(current), trainer_level, i)) {
                 continue;
             }
             let ahead = self.rates(candidates, Some(current), Moment { level: level * LOOK_AHEAD, ..moment }, floor);
@@ -644,7 +708,7 @@ impl Planner {
                 xp_per_hour: rates[target].xp * scene.bonus,
                 coins_per_hour: costs.profit(c, &rates[target]),
                 kills_per_hour: rates[target].kills,
-                margin: c.error * CONFIDENCE * 100.0,
+                margin: rates[target].error * CONFIDENCE * 100.0,
             });
             current = target;
             if legs.len() == LISTED_LEGS {
@@ -656,7 +720,8 @@ impl Planner {
 
     /// Entre que níveis a troca de `here` para `target` pode ficar, com o erro típico dos dois cálculos.
     fn doubt(&mut self, scene: &Scene, target: &Candidate, here: &Candidate, moment: Moment) -> Option<(u32, u32)> {
-        let error = target.error.hypot(here.error);
+        let mut at = |c: &Candidate| self.rates(std::slice::from_ref(c), None, moment, 0.0)[0].error;
+        let error = at(target).hypot(at(here));
         let mut first = |target_share: f64| {
             (scene.now.active.level..=scene.now.active.level + HORIZON_LEVELS).find(|&level| {
                 let mut xp = |c: &Candidate| self.rates(std::slice::from_ref(c), None, Moment { level: f64::from(level), ..moment }, 0.0)[0].xp;
@@ -694,14 +759,22 @@ impl Planner {
     }
 }
 
+/// A hunt `i` já rende mais XP que `here`. Entre duas hunts já medidas, cada abate muda um pouco a conta, e uma
+/// vantagem pequena demais faria a recomendação ir e voltar.
+fn wins(candidates: &[Candidate], rates: &[Rate], here: Option<usize>, trainer_level: u32, i: usize) -> bool {
+    let floor = here.map_or(0.0, |h| {
+        let both = candidates[i].measured && candidates[h].measured;
+        let lead = if both { LEAD.max(0.5 * rates[i].error.hypot(rates[h].error)) } else { LEAD };
+        rates[h].xp * (1.0 + lead)
+    });
+    Some(i) != here && candidates[i].level <= trainer_level && rates[i].xp > 0.0 && rates[i].xp >= floor
+}
+
 /// A hunt para onde vale ir: das que já rendem mais XP que `here`, a que mais vai render logo adiante.
 fn choose(candidates: &[Candidate], rates: &[Rate], ahead: &[Rate], here: Option<usize>, trainer_level: u32) -> Option<usize> {
-    let wins = |i: usize| {
-        let c = &candidates[i];
-        let floor = here.map_or(0.0, |h| rates[h].xp * (1.0 + c.lead_over(&candidates[h])));
-        Some(i) != here && c.level <= trainer_level && rates[i].xp > 0.0 && rates[i].xp >= floor && ahead[i].xp > 0.0
-    };
-    (0..candidates.len()).filter(|&i| wins(i)).max_by(|&a, &b| ahead[a].xp.total_cmp(&ahead[b].xp))
+    let floor = here.map_or(0.0, |h| ahead[h].xp * (1.0 + LEAD_AHEAD));
+    let good = |i: &usize| wins(candidates, rates, here, trainer_level, *i) && ahead[*i].xp > 0.0 && ahead[*i].xp >= floor;
+    (0..candidates.len()).filter(good).max_by(|&a, &b| ahead[a].xp.total_cmp(&ahead[b].xp))
 }
 
 fn advise(
@@ -725,7 +798,7 @@ fn advise(
             return advice("go", title, format!("É a hunt que mais rende XP para o seu {pokemon} agora: {} XP/h.{danger}", xp(best)));
         };
         let gain = rates[best].xp / rates[h].xp - 1.0;
-        let sure = gain > c.error.hypot(candidates[h].error) * CONFIDENCE;
+        let sure = gain > rates[best].error.hypot(rates[h].error) * CONFIDENCE;
         let doubt = if sure { String::new() } else { " A diferença é pequena: os primeiros abates lá confirmam.".to_string() };
         let gain = if gain >= 2.0 { "mais de 3 vezes".to_string() } else { format!("{:.0}% a mais que", gain * 100.0) };
         return Advice {
@@ -1065,7 +1138,87 @@ mod tests {
             o.route.iter().find(|l| l.hunt == "Silcoon").unwrap().at_level
         };
         assert!(troca("conta", false).abs_diff(troca("outra", false)) > 30);
-        assert!(troca("conta", true).abs_diff(troca("outra", true)) <= 1, "{} {}", troca("conta", true), troca("outra", true));
+        assert_eq!(troca("conta", true), troca("outra", true));
+    }
+
+    /// Nível do Pokemon e abates por hora em cada hora de caça.
+    type Horas = [(u32, f64); 6];
+
+    /// Uma noite de quatro contas de verdade, duas com cada Pokemon.
+    const NOITE: [(&str, &str, &str, Horas); 4] = [
+        ("a", "Blastoise", "Numel", [(962, 1_041.0), (971, 1_052.0), (979, 1_048.0), (987, 1_068.0), (995, 1_067.0), (1_003, 1_066.0)]),
+        ("b", "Charizard", "Nincada", [(888, 894.0), (896, 926.0), (905, 895.0), (913, 900.0), (921, 916.0), (929, 964.0)]),
+        ("c", "Blastoise", "Numel", [(857, 980.0), (867, 1_005.0), (877, 1_011.0), (886, 1_005.0), (896, 1_015.0), (905, 1_018.0)]),
+        ("d", "Charizard", "Nincada", [(670, 717.0), (681, 699.0), (692, 687.0), (703, 713.0), (713, 702.0), (723, 730.0)]),
+    ];
+
+    #[test]
+    fn em_uma_noite_de_verdade_a_troca_nao_muda_de_lugar() {
+        let mut c = Conta::nova("Charizard", 1, 1, &VIZINHAS);
+        let mut planners: Vec<Planner> = NOITE.iter().map(|_| Planner::default()).collect();
+        let mut trocas: Vec<Vec<(String, u32)>> = vec![Vec::new(); 4];
+        let mut erros = Vec::new();
+        for hora in 0..6 {
+            let entra = |c: &mut Conta, i: usize| {
+                let (conta, pokemon, hunt, horas) = NOITE[i];
+                (c.now.trainer, c.now.active.name, c.now.active.species) = (conta.into(), pokemon.into(), pokemon.into());
+                (c.now.hunt, c.now.active.level, c.now.trainer_level) = (Some((hunt.into(), 500)), horas[hora].0, horas[hora].0 + 5);
+                horas[hora].1
+            };
+            for i in 0..4 {
+                let real = entra(&mut c, i);
+                if hora > 0 {
+                    let o = planners[i].outlook(&c.history, &c.now, AGORA);
+                    erros.push((rende(&o, NOITE[i].2).kills_per_hour / real - 1.0).abs());
+                }
+                // Nessas contas, cada horda variou 6% em Numel e 16% em Nincada.
+                let sorte = if NOITE[i].2 == "Numel" { 0.06 } else { 0.16 };
+                for horda in 0..(real / HORDE as f64) as u32 {
+                    c.caca(hoje(), NOITE[i].2, 500, HORDE, real / (1.0 + if horda % 2 == 0 { sorte } else { -sorte }), 0.0);
+                }
+            }
+            for i in 0..4 {
+                entra(&mut c, i);
+                let o = planners[i].outlook(&c.history, &c.now, AGORA);
+                // Quem já chegou ao nível da troca recebe a recomendação.
+                let agora = o.advice.target.is_some().then(|| (o.advice.target.clone().unwrap(), c.now.active.level));
+                trocas[i].push(agora.unwrap_or_else(|| (format!("{} Nv {}", o.route[0].hunt, o.route[0].level), o.route[0].at_level)));
+            }
+        }
+        for (i, outra, hunt) in [(0, 2, "Camerupt Nv 700"), (1, 3, "Silcoon Nv 650")] {
+            assert!(trocas[i].iter().all(|t| t.0 == hunt), "{trocas:?}");
+            assert!(trocas[i].iter().zip(&trocas[outra]).all(|(a, b)| a.0 == b.0 && a.1.abs_diff(b.1) <= 3), "{trocas:?}");
+            let niveis = || trocas[i].iter().map(|t| t.1);
+            assert!(niveis().max().unwrap() - niveis().min().unwrap() <= 25, "{trocas:?}");
+        }
+        // O que o painel diz no começo de cada hora é o que ela rende.
+        let medio = erros.iter().sum::<f64>() / erros.len() as f64;
+        assert!(medio < 0.02 && erros.iter().all(|e| *e < 0.06), "{medio} {erros:?}");
+    }
+
+    #[test]
+    fn a_sorte_de_alguns_abates_nao_apaga_a_recomendacao() {
+        let mut c = Conta::nova("Charizard", 900, 905, &[("Nincada", 500), ("Silcoon", 650)]);
+        let troca = c.olha().route[0].at_level;
+        c.now.active.level = troca;
+        assert_eq!(c.olha().advice.target.as_deref(), Some("Silcoon Nv 650"));
+        let aqui = rende_de(&c.olha().ranking, "Nincada");
+        // A vantagem cai pela metade: quem ainda não via a troca continua sem ver, mas ela não some para quem já viu.
+        c.mede("Nincada", 500, 4, 1.02 * aqui, 0.0);
+        assert_eq!(c.olha().advice.target.as_deref(), Some("Silcoon Nv 650"));
+        assert_eq!(Planner::default().outlook(&c.history, &c.now, AGORA).advice.action, "stay");
+        // Se a hunt atual passa a render mais, ela some.
+        c.mede("Nincada", 500, 30, 1.1 * aqui, 0.0);
+        assert_eq!(c.olha().advice.action, "stay");
+    }
+
+    #[test]
+    fn hunts_empatadas_em_todos_os_niveis_nao_pagam_a_troca() {
+        // Nincada e Shedinja dão o mesmo XP por abate, e a diferença entre elas é só a do cálculo.
+        let mut c = Conta::nova("Charizard", 700, 705, &[("Nincada", 500), ("Shedinja", 500), ("Silcoon", 650)]);
+        let o = c.olha();
+        assert!(perto(rende_de(&o.ranking, "Shedinja"), rende_de(&o.ranking, "Nincada"), 0.02), "{:?}", o.ranking);
+        assert_eq!((o.advice.action, o.route[0].hunt.as_str()), ("stay", "Silcoon"));
     }
 
     #[test]
