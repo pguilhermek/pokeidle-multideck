@@ -2,6 +2,12 @@
 
 ## 0.1.6
 
+- **HxH agora tem um botão próprio**, 📈 HxH, e saiu do Painel. Ele mostra a conta em foco: qual hunt rende mais XP agora, as melhores da lista e a próxima troca.
+- **Diz o nível exato da próxima troca.** O app calcula em que nível do seu Pokemon outra hunt passa a render mais, em quanto tempo isso chega e quanto XP/h ela vai dar. Um aviso chega 10 minutos antes e outro na hora.
+- **Não precisa esperar nem deixar o XP/h na tela do jogo.** O HxH lê o cartão do Pokemon e calcula na hora. Os 3 primeiros abates já começam a confirmar o número.
+- **Previsto ao lado do real**, para você conferir, e um botão ℹ️ que abre a conta com os números da sua hunt. Cada conta corrige o próprio cálculo com o que ela rende de verdade.
+- **Só o XP/h decide.** Antes, as Coins escolhiam entre hunts com menos de 10% de diferença.
+- O Z-Move entra no cálculo, e um Pokemon com apelido é reconhecido pela espécie.
 - **Medidor de RAM certo no Windows.** Ele contava várias vezes a memória que os processos do app dividem e mostrava mais do que o real. Agora soma só a memória de cada processo, como o Gerenciador de Tarefas.
 
 ## 0.1.5

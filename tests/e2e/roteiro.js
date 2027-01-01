@@ -132,10 +132,9 @@
     state.focusedSlot = 3;
     renderAll();
     diario.hxh.conta3 = $("drawerHxh").innerText;
-    $("btnCloseHxh").click();
     // De volta à conta 1: a próxima leitura salva a conta em foco, e o run.py confere isso ao reabrir.
     state.focusedSlot = 1;
-    renderAll();
+    $("btnCloseHxh").click();
     // A conta 3 trava de vez. O vigia espera 60 s antes de agir, e todas precisam voltar.
     const recarregou = () => state.events.some((e) => e.message.includes("não respondia"));
     for (let i = 0; i < 100 && !recarregou(); i++) {
