@@ -416,8 +416,8 @@ def confere(d):
     if avisos is None:
         print("  pulou avisos do sistema  (falta o dbus-monitor)")
     else:
-        ok("captura shiny tem aviso próprio", "SHINY! Conta 2 · treinador_teste capturou Shiny Larvitar" in avisos, "" if "SHINY" in avisos else avisos[-3000:])
-        ok("captura comum avisa com os dados do jogo", "Conta 2 · treinador_teste capturou Charizard" in avisos
+        ok("captura shiny tem aviso próprio", "SHINY! Conta 2 · treinador_dois capturou Shiny Larvitar" in avisos, "" if "SHINY" in avisos else avisos[-3000:])
+        ok("captura comum avisa com os dados do jogo", "Conta 2 · treinador_dois capturou Charizard" in avisos
            and "P2 · IV 162 · Q 1,600 · N 3,704" in avisos)
         ok("captura antiga não vira aviso", "Antigo" not in avisos)
     falsos = [a for a in alertas if a["conta"] not in (2, 3) and "já pode votar" not in a["texto"]]

@@ -87,7 +87,7 @@ Revives</pre>
       clearInterval(espera);
       localStorage.setItem("multi:2:capturou", "1");
       const agora = Date.now();
-      localStorage.setItem("multi:2:capturas-hist:treinador_teste", JSON.stringify(
+      localStorage.setItem("multi:2:capturas-hist:treinador_dois", JSON.stringify(
         [captura(agora, "Shiny Larvitar", true), captura(agora - 1, "Charizard", false), captura(agora - 864e5, "Antigo", false)]));
       const registro = document.getElementById("hud-log");
       for (const linha of ["seu pokemon desmaiou", "revive usado", ...Array(8).fill("Larvitar Nv 290 derrotado")]) {
