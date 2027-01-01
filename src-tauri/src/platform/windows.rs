@@ -6,9 +6,10 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::time::Duration;
 use tauri::utils::{config::BundleType, platform::bundle_type};
-use tauri::{AppHandle, Manager, Webview, Window};
+use tauri::webview::NewWindowFeatures;
+use tauri::{AppHandle, Manager, Webview, WebviewWindow, WebviewWindowBuilder, Window, Wry};
 use tauri_plugin_updater::Update;
-use webview2_com::ExecuteScriptCompletedHandler;
+use webview2_com::{ExecuteScriptCompletedHandler, WindowCloseRequestedEventHandler};
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     ICoreWebView2_19, ICoreWebView2_8, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
     COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
@@ -67,6 +68,29 @@ pub fn set_reduce_animations(_reduce: bool) {}
 
 /// No Windows isso já é resolvido para todas as telas em `init`.
 pub fn keep_running_when_hidden(_wv: &Webview) {}
+
+/// Liga a janela nova à página que a pediu: mesmo login, e as duas conseguem conversar.
+pub fn link_to_opener<'a>(
+    builder: WebviewWindowBuilder<'a, Wry, AppHandle>,
+    features: &NewWindowFeatures,
+) -> WebviewWindowBuilder<'a, Wry, AppHandle> {
+    builder.with_environment(features.opener().environment.clone())
+}
+
+/// Fecha a janela quando a página se fecha. Sem isso, sobraria uma janela vazia.
+pub fn follow_page(window: &WebviewWindow) {
+    let closed = window.clone();
+    let _ = window.with_webview(move |pw| unsafe {
+        if let Ok(core) = pw.controller().CoreWebView2() {
+            let handler = WindowCloseRequestedEventHandler::create(Box::new(move |_, _| {
+                let _ = closed.close();
+                Ok(())
+            }));
+            let mut token = 0;
+            let _ = core.add_WindowCloseRequested(&handler, &mut token);
+        }
+    });
+}
 
 /// Minimizada, a janela não esconde as telas sozinha e elas continuariam desenhando.
 pub fn is_minimized(win: &Window) -> bool {

@@ -44,6 +44,34 @@ Revives</pre>
       + "POKEMON\nNÍVEL\nTIPO\nAncient Pupitar\nNv 150\nROCK\nGROUND\nCAÇAR\n▸\nTyranitar\nNv 900\nROCK\nDARK\nCAÇAR\n▸";
     document.body.append(depois);
   }
+  // Pop-ups: o app lê o título da página a cada ciclo, e o motor web trata essa leitura como um
+  // gesto da pessoa. É o que permite abrir janelas aqui sem ninguém para clicar.
+  document.cookie = `login=conta${conta}`;
+  let abrirPopups = false;
+  const avisa = (dados) => navigator.sendBeacon(`/popup?conta=${conta}&dados=${encodeURIComponent(JSON.stringify(dados))}`);
+  Object.defineProperty(document, "title", { get() {
+    if (abrirPopups) {
+      abrirPopups = false;
+      window.open(`/aba?conta=${conta}`, "_blank", "noopener");
+      window.open(`/login?conta=${conta}`, "login", "popup=yes,width=500,height=600");
+      // Como o chat solto do jogo: janela em branco, montada pela própria página.
+      const chat = window.open("", "chat", "popup=yes,width=440,height=680");
+      if (chat) {
+        chat.document.title = "chat-solto";
+        const pedaco = document.createElement("b");
+        pedaco.textContent = "chat";
+        chat.document.body.append(pedaco);
+        chat.addEventListener("pagehide", () => avisa({ tipo: "chat-fechou" }));
+        setTimeout(() => avisa({ tipo: "chat", largura: chat.innerWidth, texto: chat.document.body.innerText }), 2000);
+      } else {
+        avisa({ tipo: "chat-bloqueado" });
+      }
+      avisa({ tipo: "pip", existe: "documentPictureInPicture" in window });
+    }
+    return "PokeIdle";
+  } });
+  addEventListener("message", (e) => avisa({ tipo: "recado", texto: e.data }));
+
   const x = c.getContext("2d");
   let quadros = 0, batidas = 0;
   (function desenha() {
@@ -66,7 +94,9 @@ Revives</pre>
     const reduz = matchMedia("(prefers-reduced-motion: reduce)").matches;
     const limite = performance.memory?.jsHeapSizeLimit ?? 0;
     const r = await fetch(`/sinal?conta=${conta}&quadros=${quadros}&batidas=${batidas}&estado=${document.visibilityState}&reduz=${reduz}&limite=${limite}`);
-    if ((await r.text()) === "conflito" && !hud.dataset.conflito) {
+    const pedido = await r.text();
+    if (pedido === "popups") abrirPopups = true;
+    if (pedido === "conflito" && !hud.dataset.conflito) {
       hud.dataset.conflito = 1;
       hud.append("\nCONTA ABERTA EM OUTRO LUGAR");
     }

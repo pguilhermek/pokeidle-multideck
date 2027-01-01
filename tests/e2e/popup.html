@@ -1,0 +1,18 @@
+<!doctype html><meta charset="utf-8"><title>popup-teste</title>
+<script>
+  // Janela aberta pela pagina.html: conta o que enxerga e se fecha.
+  (async () => {
+    const conta = new URLSearchParams(location.search).get("conta");
+    const ipc = window.__TAURI_INTERNALS__;
+    const comando = ipc
+      ? await Promise.race([
+          ipc.invoke("get_config").then(() => "ACEITO", () => "negado"),
+          new Promise((r) => setTimeout(r, 1500, "negado")),
+        ])
+      : "negado";
+    const dados = { tipo: location.pathname.slice(1), cookie: document.cookie, opener: !!window.opener, comando };
+    await fetch(`/popup?conta=${conta}&dados=${encodeURIComponent(JSON.stringify(dados))}`, { method: "POST" });
+    window.opener?.postMessage("login-ok", "*");
+    setTimeout(() => window.close(), 300);
+  })();
+</script>

@@ -1,6 +1,7 @@
 mod alerts;
 mod config;
 mod platform;
+mod popups;
 mod update;
 
 use alerts::{send_discord_webhook, AlertEvent};
@@ -429,6 +430,7 @@ async fn start_slot(
             WebviewBuilder::new(&label, WebviewUrl::External(url))
                 .data_directory(profile_dir(&label))
                 .additional_browser_args(platform::browser_args())
+                .on_new_window(popups::handler(app.clone(), label.clone()))
                 .zoom_hotkeys_enabled(true),
             LogicalPosition::new(GAP, TOP_BAR_H + GAP),
             LogicalSize::new(800.0, 500.0),
@@ -463,6 +465,7 @@ async fn stop_slot(app: AppHandle, state: State<'_, Arc<SharedState>>, slot_id: 
     let _ops = state.webview_ops.lock().unwrap();
     state.active_slots.lock().unwrap()[(slot_id - 1) as usize] = false;
     state.watchdog.lock().unwrap()[(slot_id - 1) as usize] = WatchdogSlot::default();
+    popups::close_orphans(&app, &slot_label(slot_id));
     if let Some(wv) = app.get_webview(&slot_label(slot_id)) {
         wv.close().map_err(|e| e.to_string())?;
     }
@@ -534,7 +537,8 @@ async fn open_lives(
         .add_child(
             WebviewBuilder::new("lives", WebviewUrl::External(parsed))
                 .data_directory(profile_dir("lives"))
-                .additional_browser_args(platform::browser_args()),
+                .additional_browser_args(platform::browser_args())
+                .on_new_window(popups::handler(app.clone(), "lives".into())),
             LogicalPosition::new(800.0, TOP_BAR_H + LIVES_CHROME_H),
             LogicalSize::new(DRAWER_W, 500.0),
         )

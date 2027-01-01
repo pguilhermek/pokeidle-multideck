@@ -30,6 +30,7 @@ Inspirado em ferramentas que aparecem em lives de streamers.
 - **Alertas** na área de trabalho e, se você quiser, no Discord.
 - **Stand-by automático.** Só as contas na tela são desenhadas. As outras continuam conectadas, gastando bem menos processador.
 - **Fica na bandeja.** Fechar no `X` esconde a janela, e as contas continuam.
+- **Pop-ups como no navegador.** Votação, Tracker, pagamento e outros links abrem em uma janela própria, com o login da conta que você clicou.
 - **Controles por conta.** Som, zoom, recarregar, apelido e ligar ou desligar.
 - **Volta como estava.** Ao abrir, religa as contas que estavam ligadas.
 - **Atualização dentro do app.** Baixa em segundo plano e só instala quando você mandar.
@@ -128,7 +129,7 @@ A memória não cai muito no stand-by porque a página precisa continuar carrega
 - **Tudo fica no seu computador**, em uma pasta do seu usuário:
   - Windows: `%APPDATA%\PokeIdleMulti`
   - Linux: `~/.local/share/pokeidle-multideck`
-- **O app não coleta nem envia dados para o autor.** Ele consulta o GitHub para saber se há versão nova. Também abre o pokeidle.io, a Twitch ou o Kick quando você usa as lives, e o Discord quando você configura um webhook. Esses sites têm as próprias regras de privacidade.
+- **O app não coleta nem envia dados para o autor.** Ele consulta o GitHub para saber se há versão nova. Também abre o pokeidle.io, os sites dos links em que você clica, a Twitch ou o Kick quando você usa as lives, e o Discord quando você configura um webhook. Esses sites têm as próprias regras de privacidade.
 - **Não compartilhe essa pasta.** Ela contém as suas sessões e o webhook. Apagar a pasta remove os logins e as configurações.
 
 ## Dúvidas

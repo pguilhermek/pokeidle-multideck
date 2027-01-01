@@ -85,7 +85,25 @@
     await fase("minimizada", 6000);
     await janela.unminimize();
     await fase("restaurada", 3000);
+    // As contas 1, 2 e 3 abrem uma aba e um pop-up, que se fecham sozinhos, e um chat, que fica.
+    const { getAllWindows } = window.__TAURI__.window;
+    const soltas = async () => (await getAllWindows()).filter((w) => w.label.startsWith("popup-"));
+    const ate = async (quantas) => {
+      for (let i = 0; i < 40 && (await soltas()).length !== quantas; i++) await espera(250);
+      return (await soltas()).map((w) => w.label);
+    };
+    diario.passo = "popups";
+    await grava();
+    await espera(2500);
+    await invoke("poll_now");
+    await espera(6000);
+    diario.janelas = { abertas: await ate(3) };
+    diario.janelas.titulos = await Promise.all((await soltas()).map((w) => w.title()));
+    for (const w of await soltas()) if (!w.label.startsWith("popup-slot-2-")) await w.close();
+    diario.janelas.outras = await ate(1);
     await stopSlot(2);
+    diario.janelas.sobraram = await ate(0);
+    await grava();
     await invoke("poll_now");
     await fase("conta_2_desligada", 4000);
     diario.hunts = (await invoke("get_hunts", { slotId: 1, trainer: "treinador_teste" })).hunts;

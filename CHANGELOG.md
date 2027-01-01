@@ -1,5 +1,10 @@
 # Versões
 
+## Próxima versão
+
+- **Pop-ups e abas novas abrem, como no navegador.** Votação, Tracker, termos, vínculo de contas, pagamento, Discord e o chat solto do jogo agora abrem em uma janela do app, já com o login da conta que pediu. Antes, o clique não fazia nada.
+- O título dessas janelas mostra o site e o número da conta. Links e logins das Lives também funcionam.
+
 ## 0.1.4
 
 - **O HxH calcula assim que a conta entra na hunt**, sem esperar 3 hordas. A força do Pokemon agora sai do cartão dele: nível, IV, qualidade e potência. Em 7 hunts medidas em contas de verdade, o cálculo errou 4% em média e 9% no pior caso.

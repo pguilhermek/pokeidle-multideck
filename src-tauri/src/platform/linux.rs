@@ -2,7 +2,7 @@ use super::{Features, InstallOutcome, SystemStats, PAGE_TEXT_SCRIPT};
 use crate::config::AppConfig;
 use gtk::glib::object::ObjectType;
 use gtk::glib::{markup_escape_text, Variant};
-use gtk::prelude::GtkSettingsExt;
+use gtk::prelude::{GtkSettingsExt, WidgetExt};
 use gtk::{gio, glib};
 use pokeidle_core::process::{kb_field, linux_data_root, ppid_from_stat, tree_of};
 use std::collections::HashMap;
@@ -11,9 +11,10 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 use tauri::utils::{config::BundleType, platform::bundle_type};
-use tauri::{AppHandle, Webview, Window};
+use tauri::webview::NewWindowFeatures;
+use tauri::{AppHandle, LogicalSize, Webview, WebviewWindow, WebviewWindowBuilder, Window, Wry};
 use tauri_plugin_updater::Update;
-use webkit2gtk::WebViewExt;
+use webkit2gtk::{WebViewExt, WindowPropertiesExt};
 
 /// O WebKitGTK não tem um modo de baixa memória que ligue e desligue por tela.
 pub const FEATURES: Features = Features {
@@ -88,6 +89,34 @@ pub fn keep_running_when_hidden(wv: &Webview) {
             }
             webkit2gtk_sys::webkit_feature_list_unref(list);
         }
+    });
+}
+
+/// Liga a janela nova à página que a pediu: mesmo login, e as duas conseguem conversar.
+pub fn link_to_opener<'a>(
+    builder: WebviewWindowBuilder<'a, Wry, AppHandle>,
+    features: &NewWindowFeatures,
+) -> WebviewWindowBuilder<'a, Wry, AppHandle> {
+    builder.with_related_view(features.opener().webview.clone())
+}
+
+/// Faz a janela seguir o que a página pede: o tamanho, que aqui só chega depois de aberta, e
+/// fechar quando a página se fecha. Sem isso, sobraria uma janela vazia.
+pub fn follow_page(window: &WebviewWindow) {
+    let (sized, closed) = (window.clone(), window.clone());
+    let _ = window.with_webview(move |pw| {
+        let view = pw.inner();
+        view.connect_ready_to_show(move |view| {
+            let Some(area) = view.window_properties().map(|p| p.geometry()) else {
+                return;
+            };
+            if area.width() > 0 && area.height() > 0 {
+                let _ = sized.set_size(LogicalSize::new(area.width(), area.height()));
+            }
+        });
+        view.connect_destroy(move |_| {
+            let _ = closed.close();
+        });
     });
 }
 

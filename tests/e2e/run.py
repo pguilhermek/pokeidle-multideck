@@ -31,6 +31,8 @@ DIAGNOSTICO = SAIDA / "diagnostico"
 WEBHOOK = "http://127.0.0.1:9/webhook-antigo"
 
 sinais, conflito = [], threading.Event()
+# Recados das janelas que as contas abriram, e as contas que já receberam a ordem de abri-las.
+popups, abrir_popups, mandadas = [], threading.Event(), set()
 
 
 class Pagina(http.server.BaseHTTPRequestHandler):
@@ -44,6 +46,20 @@ class Pagina(http.server.BaseHTTPRequestHandler):
             q = {k: v[0] for k, v in parse_qs(url.query).items()}
             sinais.append((time.time() * 1000, q["conta"], int(q["quadros"]), int(q["batidas"]), q["estado"], q["reduz"], int(q["limite"])))
             corpo = b"conflito" if conflito.is_set() and q["conta"] == "2" else b"ok"
+            if abrir_popups.is_set() and q["conta"] in "123" and q["conta"] not in mandadas:
+                mandadas.add(q["conta"])
+                corpo = b"popups"
+        elif url.path in ("/aba", "/login"):
+            corpo = (AQUI / "popup.html").read_bytes()
+        self.responde(corpo)
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+        popups.append({"conta": q["conta"], **json.loads(q["dados"])})
+        self.responde(b"ok")
+
+    def responde(self, corpo):
         try:
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -166,6 +182,8 @@ def roda():
                 break
             if "quatro_na_tela" in diario.get("fases", {}):
                 conflito.set()
+            if diario.get("passo") == "popups":
+                abrir_popups.set()
             if "na_bandeja" in diario.get("fases", {}) and not reaberto:
                 reaberto = True
                 segunda = subprocess.Popen([str(APP)], env=env)
@@ -260,6 +278,21 @@ def confere(d):
     ok("calcula pelo cartão do Pokemon, sem esperar 3 hordas",
        ("Larvitar", "calculated") in calculadas and all(x["source"] == "measuring" for x in cedo["hunts"]), cedo)
     ok("histórico de hunts continua depois de reabrir", [x["hunt"] for x in r.get("hunts") or []] == ["Larvitar"])
+    for conta in "123":
+        z = {p["tipo"]: p for p in popups if p["conta"] == conta}
+        aba, login, chat = z.get("aba", {}), z.get("login", {}), z.get("chat", {})
+        ok(f"conta {conta}: aba nova abre com o login da conta", aba.get("cookie") == f"login=conta{conta}" and aba.get("opener") is False, aba)
+        ok(f"conta {conta}: pop-up conversa com a página que o abriu", z.get("recado", {}).get("texto") == "login-ok" and login.get("opener") is True, z.get("recado"))
+        ok(f"conta {conta}: chat solto abre no tamanho pedido", chat.get("texto") == "chat" and abs(chat.get("largura", 0) - 440) < 20, chat or z.get("chat-bloqueado"))
+        if conta != "2":
+            ok(f"conta {conta}: fechar o chat no X avisa a página", "chat-fechou" in z)
+        ok(f"conta {conta}: janelas não alcançam os comandos do app", all(p.get("comando") == "negado" for p in (aba, login)), (aba.get("comando"), login.get("comando")))
+        print(f"        conta {conta}: picture-in-picture de documento: {z.get('pip', {}).get('existe')}")
+    j = d.get("janelas") or {}
+    ok("páginas que se fecham levam a janela junto", len(j.get("abertas", [])) == 3, j)
+    ok("título da janela mostra a conta", sorted(j.get("titulos", [])) == [f"chat-solto · Conta {n}" for n in (1, 2, 3)], j)
+    ok("fechar uma janela não fecha as outras", len(j.get("outras", [])) == 1, j)
+    ok("desligar a conta fecha o chat solto dela", j.get("sobraram") == [], j)
     alertas = d.get("alertas") or []
     ok("alerta de conta aberta em outro lugar", any(a["conta"] == 2 and a["nivel"] == "err" for a in alertas))
     conselho = "Troque para Pupitar Nv 300"
