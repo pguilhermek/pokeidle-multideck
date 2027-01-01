@@ -189,6 +189,10 @@ def reabre(app, arquivo, env):
 def roda():
     servidor = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Pagina)
     threading.Thread(target=servidor.serve_forever, daemon=True).start()
+    # No Windows, o motor web ainda segura arquivos no fim da rodada e parte da pasta sobra. O cache do
+    # CI guarda a sobra, e o número do processo pode se repetir.
+    for sobra in SAIDA.glob("dados-*"):
+        shutil.rmtree(sobra, ignore_errors=True)
     dados = SAIDA / f"dados-{os.getpid()}"
     pasta = dados / ("PokeIdleMulti" if WINDOWS else "pokeidle-multideck")
     pasta.mkdir(parents=True)
