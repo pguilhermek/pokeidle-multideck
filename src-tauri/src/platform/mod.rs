@@ -18,6 +18,9 @@ pub struct SystemStats {
     pub ram_total_gb: f64,
     /// Soma do app com os processos do motor web que ele abriu.
     pub app_ram_mb: f64,
+    pub biggest_process_mb: f64,
+    /// Tempo de processador somado de todos eles desde que abriram.
+    pub app_cpu_secs: f64,
 }
 
 /// O que este sistema oferece, para a interface esconder o que não funciona nele.

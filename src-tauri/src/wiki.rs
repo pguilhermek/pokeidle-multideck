@@ -4,7 +4,7 @@
 //! tela abre um endereço leve do pokeidle.io, sem conta nenhuma, e `wiki.js` monta a Wiki ali com esse
 //! arquivo. Nada é copiado para o app, então ela acompanha as atualizações do jogo.
 use crate::config::profile_dir;
-use crate::{apply_layout_internal, platform, SharedState, BOT_BAR_H, GAP, TOP_BAR_H};
+use crate::{diary, apply_layout_internal, platform, SharedState, BOT_BAR_H, GAP, TOP_BAR_H};
 use pokeidle_core::forecast::{type_chart, POTENCY};
 use std::sync::Arc;
 use tauri::webview::WebviewBuilder;
@@ -56,6 +56,12 @@ pub async fn sync_wiki(app: AppHandle, state: State<'_, Arc<SharedState>>) -> Re
             .additional_browser_args(platform::browser_args())
             .zoom_hotkeys_enabled(true)
             .initialization_script(script()?)
+            // A Wiki não alcança os comandos do app; é pelo título que ela diz que falhou.
+            .on_document_title_changed(|_, title| {
+                if let Some(why) = title.strip_prefix("Wiki não abriu: ") {
+                    diary::failure("abrir a Wiki", why);
+                }
+            })
             .on_navigation(|url| url.scheme() == "https" && url.host_str() == Some("pokeidle.io")),
         LogicalPosition::new(800.0, TOP_BAR_H + HEADER_H),
         LogicalSize::new(DRAWER_W, 500.0),

@@ -194,7 +194,8 @@ pub fn load_hunts() -> History {
     let Ok(raw) = fs::read_to_string(hunts_path()) else {
         return History::default();
     };
-    serde_json::from_str(&raw).unwrap_or_else(|_| {
+    serde_json::from_str(&raw).unwrap_or_else(|e| {
+        crate::diary::failure("ler as medidas do HxH", format!("{:?}, linha {} coluna {}", e.classify(), e.line(), e.column()));
         // Começa outro sem apagar o que não conseguiu ler.
         let _ = fs::rename(hunts_path(), hunts_path().with_extension("ilegivel"));
         History::default()
@@ -205,9 +206,14 @@ pub fn save_hunts(history: &History) -> Result<(), String> {
     write_whole(&hunts_path(), history)
 }
 
-/// Onde fica o registro do HxH.
-pub fn log_files() -> LogFiles {
-    LogFiles::new(&app_data_root())
+/// O registro do HxH. Com 4 contas caçando o dia inteiro, cada arquivo guarda perto de duas semanas.
+pub fn hxh_log() -> LogFiles {
+    LogFiles::new(&app_data_root(), "registro-hxh", 8 * 1024 * 1024)
+}
+
+/// O registro do aplicativo.
+pub fn app_log() -> LogFiles {
+    LogFiles::new(&app_data_root(), "registro-app", 2 * 1024 * 1024)
 }
 
 fn votes_path() -> PathBuf {
@@ -234,6 +240,7 @@ pub fn load_config() -> AppConfig {
             }
             return cfg;
         }
+        crate::diary::failure("ler as configurações", "o arquivo não tem o formato esperado; voltou ao padrão");
     }
     let def = AppConfig::default();
     let _ = save_config(&def);

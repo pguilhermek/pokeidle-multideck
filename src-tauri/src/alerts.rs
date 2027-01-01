@@ -42,7 +42,8 @@ pub async fn send_discord_webhook(url: &str, title: &str, description: &str, col
         .json(&payload)
         .send()
         .await
-        .map_err(|e| e.to_string())?;
+        // O endereço do webhook é secreto e não pode aparecer em uma mensagem de erro.
+        .map_err(|e| e.without_url().to_string())?;
 
     if !res.status().is_success() {
         return Err(format!("HTTP {}", res.status()));

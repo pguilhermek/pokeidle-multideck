@@ -129,10 +129,6 @@
         <div class="hxh-account"><b id="hxhAccount"></b><span id="hxhPokemon"></span></div>
         <div class="hxh-info hidden" id="hxhInfo"></div>
         <div class="hunts-list" id="hxhBody"></div>
-        <div class="section-title">Registro do previsto e do real</div>
-        <div class="hunt-detail">A cada 5 minutos de caça, o app grava uma linha por conta com o que cada fórmula previu e o que aconteceu no jogo. Fica só no seu computador, sem nick nem senha. Ele serve para corrigir o cálculo.</div>
-        <button class="mini-btn" id="btnSaveHxhLog">💾 Salvar registro em Downloads</button>
-        <div class="hunt-detail" id="hxhLogStatus" role="status"></div>
       </div>
     </aside>
 
@@ -275,6 +271,15 @@
               <span class="update-text" id="updateText"></span>
               <button class="mini-btn" id="btnCheckUpdate">Procurar atualizações</button>
               <button class="mini-btn primary hidden" id="btnOpenUpdate">Ver atualização</button>
+            </div>
+          </div>
+
+          <div class="settings-card full-span">
+            <h3>📋 Registro do aplicativo</h3>
+            <p class="muted">O app anota os próprios erros, quedas e travamentos das contas, os avisos que deu, a memória que usou, e o que o HxH previu ao lado do que aconteceu. Serve para achar defeitos e corrigir o cálculo. Fica só no seu computador, sem nick, senha, chat nem links.</p>
+            <div class="webhook-row">
+              <span class="update-text" id="logStatus" role="status"></span>
+              <button class="mini-btn primary" id="btnSaveLog">💾 Salvar registro em Downloads</button>
             </div>
           </div>
 

@@ -27,6 +27,12 @@ pub fn ppid_from_stat(stat: &str) -> Option<u32> {
     stat.rsplit_once(')')?.1.split_whitespace().nth(1)?.parse().ok()
 }
 
+/// Segundos de processador que o processo já gastou, em `/proc/<pid>/stat`. O Linux conta em centésimos.
+pub fn cpu_secs_from_stat(stat: &str) -> Option<f64> {
+    let mut times = stat.rsplit_once(')')?.1.split_whitespace().skip(11).map(str::parse::<f64>);
+    Some((times.next()?.ok()? + times.next()?.ok()?) / 100.0)
+}
+
 /// Valor em kB de uma linha `Nome:   123 kB`, como em `/proc/meminfo`.
 pub fn kb_field(text: &str, name: &str) -> Option<u64> {
     text.lines()
@@ -69,6 +75,12 @@ mod tests {
     fn nome_de_processo_com_parenteses_e_espacos() {
         assert_eq!(ppid_from_stat("77 (a) S 9 (b c)) S 42 77 77 0"), Some(42));
         assert_eq!(ppid_from_stat("lixo"), None);
+    }
+
+    #[test]
+    fn tempo_de_processador() {
+        assert_eq!(cpu_secs_from_stat("77 (a) b) S 42 77 77 0 -1 4 1 2 3 4 250 50 9 9"), Some(3.0));
+        assert_eq!(cpu_secs_from_stat("77 (a) S 42"), None);
     }
 
     #[test]

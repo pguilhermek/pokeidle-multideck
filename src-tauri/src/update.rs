@@ -1,7 +1,8 @@
 //! Procura, baixa e instala versões novas. Nada aqui fecha o app sem a pessoa pedir: o download
 //! acontece com as contas rodando, e a instalação espera "Atualizar agora" ou o fechamento do app.
 use crate::platform::{self, InstallOutcome};
-use crate::SharedState;
+use crate::{diary, SharedState};
+use pokeidle_core::diary::{Event, Kind};
 use serde::Serialize;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -127,12 +128,13 @@ async fn check(app: AppHandle, manual: bool) -> UpdateStatus {
             (None, Err(_)) => Phase::Idle,
         };
         if let Err(e) = &result {
-            eprintln!("Atualização: {e}");
+            diary::failure("buscar atualização", e);
             // Sem internet na busca automática não é motivo para incomodar; ela tenta de novo depois.
             s.error = manual.then(|| "Não foi possível buscar atualizações. Confira a internet e tente de novo.".into());
         }
     });
     if let (Ok(true), Some(version)) = (&result, &status.version) {
+        diary::log(Event::new(Kind::Update, "atualização baixada").detail(version));
         if app.state::<Arc<SharedState>>().config.lock().unwrap().desktop_notifications {
             platform::notify(
                 "Atualização pronta",
@@ -160,6 +162,9 @@ fn install(app: &AppHandle, reopen: bool) -> Result<(), String> {
     let Some(package) = app.state::<Updates>().package.lock().unwrap().clone() else {
         return Err("Nenhuma atualização baixada.".into());
     };
+    // No Windows, o instalador encerra o app sem voltar aqui.
+    diary::log(Event::new(Kind::Update, "instalando a atualização").detail(&package.update.version));
+    crate::flush_log(app);
     match platform::install_update(app, &package.update, &package.bytes, reopen) {
         InstallOutcome::Installed => Ok(()),
         InstallOutcome::Failed(reason) => Err(reason),
@@ -200,6 +205,7 @@ pub async fn install_update_now(app: AppHandle) -> Result<(), String> {
         .unwrap_or_else(|e| Err(e.to_string()));
     match result {
         Ok(()) => {
+            diary::log(Event::new(Kind::App, "fechou").detail("para trocar de versão"));
             crate::flush_log(&app);
             app.restart()
         }
@@ -228,6 +234,7 @@ pub fn quit(app: &AppHandle) {
     if installing {
         return;
     }
+    diary::log(Event::new(Kind::App, "fechou"));
     crate::flush_log(app);
     if !install_first {
         app.exit(0);
@@ -240,7 +247,7 @@ pub fn quit(app: &AppHandle) {
     std::thread::spawn(move || {
         // Se a pessoa cancelar a senha, o app só fecha, e a próxima abertura oferece de novo.
         if let Err(e) = install(&app, false) {
-            eprintln!("Atualização ao fechar: {e}");
+            diary::failure("instalar a atualização ao fechar", e);
         }
         app.exit(0);
     });
