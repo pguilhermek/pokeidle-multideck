@@ -520,7 +520,7 @@ impl History {
     pub fn summary(&self, trainer: &str, day: i64) -> Vec<HuntSummary> {
         let bonus = self.bonus_factor(trainer);
         let mut last: HashMap<(&str, u32, &str), &Record> = HashMap::new();
-        for r in self.records.iter().filter(|r| r.trainer == trainer && day - r.day < KEEP_DAYS && r.secs >= MIN_LISTED_SECS) {
+        for r in self.records.iter().filter(|r| r.trainer == trainer && (0..KEEP_DAYS).contains(&(day - r.day)) && r.secs >= MIN_LISTED_SECS) {
             let kept = last.entry((&r.hunt, r.level, &r.pokemon)).or_insert(r);
             if r.day > kept.day {
                 *kept = r;
@@ -877,10 +877,12 @@ mod tests {
         let mut antigo = c.history.records[0].clone();
         (antigo.day, antigo.secs) = (DAY - 3, antigo.secs * 4.0);
         antigo.recent.clear();
+        // Um dia que ainda não chegou só existe se o relógio do computador estava errado.
+        c.history.records.push(Record { day: DAY + 2, ..antigo.clone() });
         c.history.records.insert(0, antigo);
         let r = c.resumo();
         assert_eq!((r.len(), r[0].kills_per_hour.round(), r[0].pokemon_level), (1, 360.0, Some(350.0)));
-        c.history.records.pop();
+        c.history.records.remove(1);
         assert_eq!((c.resumo()[0].kills_per_hour.round(), c.resumo()[0].pokemon_level), (90.0, None), "de versão antiga");
     }
 

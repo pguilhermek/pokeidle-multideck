@@ -218,7 +218,7 @@ struct Scene<'a> {
 
 impl Scene<'_> {
     fn is_mine(&self, r: &Record) -> bool {
-        r.trainer == self.now.trainer && r.pokemon == self.now.active.name && self.day - r.day < KEEP_DAYS
+        r.trainer == self.now.trainer && r.pokemon == self.now.active.name && (0..KEEP_DAYS).contains(&(self.day - r.day))
     }
 
     fn is_here(&self, hunt: &str, level: u32) -> bool {

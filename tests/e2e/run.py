@@ -235,7 +235,8 @@ def roda():
         hordas, ritmo = abates // 16, 18000 / abates
         return {"trainer": "treinador_tres", "pokemon": "Tyranitar", "day": dia, "hunt": hunt, "level": nivel, "secs": 18000.0,
                 "base_xp": abates * 30000.0, "coins": 0, "kills": abates, "exits": 0, "hordes": hordas,
-                "pace": ritmo * hordas, "pace_squared": ritmo * ritmo * hordas}
+                "pace": ritmo * hordas, "pace_squared": ritmo * ritmo * hordas,
+                "recent": [{"secs": 300.0, "kills": abates // 60, "level_sum": 350.0 * (abates // 60), "level_kills": abates // 60}] * 12}
     (pasta / "hunts.json").write_text(json.dumps({"bonus": {}, "records": [
         medida(dia, *hunt) for dia in (hoje, hoje + 1) for hunt in (("Larvitar", 290, 2400), ("Pupitar", 300, 3600))
     ]}), "utf-8")
