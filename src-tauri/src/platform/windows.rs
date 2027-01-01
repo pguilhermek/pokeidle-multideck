@@ -9,19 +9,20 @@ use tauri::utils::{config::BundleType, platform::bundle_type};
 use tauri::webview::{NewWindowFeatures, WebviewBuilder};
 use tauri::{AppHandle, Manager, Webview, WebviewWindow, WebviewWindowBuilder, Window, Wry};
 use tauri_plugin_updater::Update;
-use webview2_com::{CallDevToolsProtocolMethodCompletedHandler, ExecuteScriptCompletedHandler, WindowCloseRequestedEventHandler};
+use webview2_com::{ExecuteScriptCompletedHandler, GetProcessExtendedInfosCompletedHandler, WindowCloseRequestedEventHandler};
 use webview2_com::Microsoft::Web::WebView2::Win32::{
-    ICoreWebView2_19, ICoreWebView2_8, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
+    ICoreWebView2Environment13, ICoreWebView2FrameInfo2, ICoreWebView2ProcessExtendedInfoCollection, ICoreWebView2_19,
+    ICoreWebView2_2, ICoreWebView2_20, ICoreWebView2_8, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
     COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
 };
-use windows::core::{Interface, HSTRING, PCWSTR};
+use windows::core::{BOOL, Interface, HSTRING, PCWSTR};
 use windows::Win32::Foundation::CloseHandle;
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
 use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
-use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+use windows::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE, PROCESS_QUERY_LIMITED_INFORMATION};
 
 /// O "Eco RAM" liga o modo de baixa memória do WebView2.
 pub const FEATURES: Features = Features {
@@ -76,14 +77,57 @@ pub fn share_process(builder: WebviewBuilder<Wry>, _open: Option<Webview>) -> We
     builder
 }
 
-/// O WebView2 não tem um "encerrar"; este comando do DevTools derruba o processo mesmo travado.
+/// O WebView2 não recarrega uma página travada nem tem um "encerrar", então o processo dela é
+/// achado pela lista do próprio WebView2 e encerrado pelo Windows.
 pub fn end_page_process(wv: &Webview) {
     let _ = wv.with_webview(|pw| unsafe {
-        if let Ok(core) = pw.controller().CoreWebView2() {
-            let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(())));
-            let _ = core.CallDevToolsProtocolMethod(&HSTRING::from("Page.crash"), &HSTRING::from("{}"), &handler);
+        let result = (|| -> windows::core::Result<()> {
+            let core = pw.controller().CoreWebView2()?;
+            let mut frame = 0;
+            core.cast::<ICoreWebView2_20>()?.FrameId(&mut frame)?;
+            let environment = core.cast::<ICoreWebView2_2>()?.Environment()?.cast::<ICoreWebView2Environment13>()?;
+            let handler = GetProcessExtendedInfosCompletedHandler::create(Box::new(move |err, processes| {
+                err?;
+                if let Some(pid) = processes.map(|p| pid_drawing(&p, frame)).transpose()?.flatten() {
+                    terminate(pid)?;
+                }
+                Ok(())
+            }));
+            environment.GetProcessExtendedInfos(&handler)
+        })();
+        if let Err(e) = result {
+            eprintln!("Não foi possível encerrar a página travada: {e}");
         }
     });
+}
+
+unsafe fn pid_drawing(processes: &ICoreWebView2ProcessExtendedInfoCollection, frame: u32) -> windows::core::Result<Option<u32>> {
+    let mut count = 0;
+    processes.Count(&mut count)?;
+    for i in 0..count {
+        let process = processes.GetValueAtIndex(i)?;
+        let frames = process.AssociatedFrameInfos()?.GetIterator()?;
+        let mut more = BOOL::default();
+        frames.HasCurrent(&mut more)?;
+        while more.as_bool() {
+            let mut id = 0;
+            frames.GetCurrent()?.cast::<ICoreWebView2FrameInfo2>()?.FrameId(&mut id)?;
+            if id == frame {
+                let mut pid = 0;
+                process.ProcessInfo()?.ProcessId(&mut pid)?;
+                return Ok(Some(pid as u32));
+            }
+            frames.MoveNext(&mut more)?;
+        }
+    }
+    Ok(None)
+}
+
+unsafe fn terminate(pid: u32) -> windows::core::Result<()> {
+    let process = OpenProcess(PROCESS_TERMINATE, false, pid)?;
+    let result = TerminateProcess(process, 1);
+    let _ = CloseHandle(process);
+    result
 }
 
 /// Liga a janela nova à página que a pediu: mesmo login, e as duas conseguem conversar.

@@ -345,9 +345,9 @@ def confere(d):
     ok("desligar a conta fecha o chat solto dela", j.get("sobraram") == [], j)
     alertas = d.get("alertas") or []
     ok("as quatro contas dividem um processo", d.get("paginas") == 2, f"{d.get('paginas')} processos de página, com a interface")
-    novos = [a for a in alertas if "Entre mais uma vez" in a["texto"]]
+    novos = [a for a in alertas if a["texto"].startswith("As contas agora")]
     ok("quem vem da 0.1.4 é avisado uma vez para entrar de novo", len(novos) == 1, novos)
-    travou = [a for a in alertas if "não respondia" in a["texto"]]
+    travou = [a for a in alertas if "recarregado: a página não respondia" in a["texto"] and a["nivel"] == "warn"]
     ok("uma conta travada é recarregada uma vez só", len(travadas) == 1 and len(travou) == 1, travou)
     alertas = [a for a in alertas if a not in novos + travou]
     ok("alerta de conta aberta em outro lugar", any(a["conta"] == 2 and a["nivel"] == "err" for a in alertas))
