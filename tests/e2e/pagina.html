@@ -47,13 +47,15 @@ Revives</pre>
   // Pop-ups: o app lê o título da página a cada ciclo, e o motor web trata essa leitura como um
   // gesto da pessoa. É o que permite abrir janelas aqui sem ninguém para clicar.
   document.cookie = `login=conta${conta}`;
-  let abrirPopups = false;
+  let proximoPopup = 0; // 1 aba, 2 login, 3 chat: um por leitura, como uma pessoa clicando
   const avisa = (dados) => navigator.sendBeacon(`/popup?conta=${conta}&dados=${encodeURIComponent(JSON.stringify(dados))}`);
   Object.defineProperty(document, "title", { get() {
-    if (abrirPopups) {
-      abrirPopups = false;
-      window.open(`/aba?conta=${conta}`, "_blank", "noopener");
-      window.open(`/login?conta=${conta}`, "login", "popup=yes,width=500,height=600");
+    const vez = proximoPopup;
+    if (vez) proximoPopup = vez < 3 ? vez + 1 : 0;
+    if (vez) avisa({ tipo: `pedido-${vez}` });
+    if (vez === 1) window.open(`/aba?conta=${conta}`, "_blank", "noopener");
+    if (vez === 2) window.open(`/login?conta=${conta}`, "login", "popup=yes,width=500,height=600");
+    if (vez === 3) {
       // Como o chat solto do jogo: janela em branco, montada pela própria página.
       const chat = window.open("", "chat", "popup=yes,width=440,height=680");
       if (chat) {
@@ -95,7 +97,7 @@ Revives</pre>
     const limite = performance.memory?.jsHeapSizeLimit ?? 0;
     const r = await fetch(`/sinal?conta=${conta}&quadros=${quadros}&batidas=${batidas}&estado=${document.visibilityState}&reduz=${reduz}&limite=${limite}`);
     const pedido = await r.text();
-    if (pedido === "popups") abrirPopups = true;
+    if (pedido === "popups") proximoPopup = 1;
     if (pedido === "conflito" && !hud.dataset.conflito) {
       hud.dataset.conflito = 1;
       hud.append("\nCONTA ABERTA EM OUTRO LUGAR");

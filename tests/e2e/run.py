@@ -46,7 +46,8 @@ class Pagina(http.server.BaseHTTPRequestHandler):
             q = {k: v[0] for k, v in parse_qs(url.query).items()}
             sinais.append((time.time() * 1000, q["conta"], int(q["quadros"]), int(q["batidas"]), q["estado"], q["reduz"], int(q["limite"])))
             corpo = b"conflito" if conflito.is_set() and q["conta"] == "2" else b"ok"
-            if abrir_popups.is_set() and q["conta"] in "123" and q["conta"] not in mandadas:
+            if abrir_popups.is_set() and q["conta"] not in mandadas and q["conta"] == str(len(mandadas) + 1) and len(mandadas) < 3 \
+                    and all(any(p["conta"] == c and p["tipo"] in ("chat", "chat-bloqueado") for p in popups) for c in mandadas):
                 mandadas.add(q["conta"])
                 corpo = b"popups"
         elif url.path in ("/aba", "/login"):
@@ -117,6 +118,10 @@ def diagnostica(pid):
     if cdb.exists():
         with open(DIAGNOSTICO / "pilhas.txt", "wb") as f:
             subprocess.run([str(cdb), "-pv", "-p", str(pid), "-c", "~*kc 60; qd"], stdout=f, stderr=f, stdin=subprocess.DEVNULL, timeout=90)
+        # A pilha da thread da janela mostra onde o app parou.
+        texto = (DIAGNOSTICO / "pilhas.txt").read_text("utf-8", "replace")
+        print("\n".join(texto[max(texto.find("   0  Id:"), 0):].splitlines()[:70]), flush=True)
+        print("recados das janelas:", popups, flush=True)
 
 
 def reabre(app, arquivo, env):
