@@ -223,9 +223,6 @@ def roda():
             if diario.get("passo") == "popups":
                 abrir_popups.set()
             if str(diario.get("passo")).startswith("conta travada"):
-                if WINDOWS and not travar.is_set():  # TEMPORARIO
-                    cdb = r"C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe"
-                    subprocess.Popen([cdb, "-p", str(app.pid), "-c", "sxd ld; sxd ud; sxd ct; sxd et; g; .lastevent; .exr -1; kc 60; qd"], stdin=subprocess.DEVNULL)
                 travar.set()
             if "na_bandeja" in diario.get("fases", {}) and not reaberto:
                 reaberto = True
@@ -287,10 +284,6 @@ def confere(d):
         "so_conta_1": [1], "so_conta_3": [3], "quatro_na_tela": [1, 2, 3, 4], "configuracoes_abertas": [],
         "na_bandeja": [], "voltou_da_bandeja": [1], "minimizada": [], "restaurada": [1], "conta_2_desligada": [1], "depois_de_travar": [1],
     }
-    if "depois_de_travar" in d.get("fases", {}):  # TEMPORARIO
-        t0 = d["fases"]["depois_de_travar"][0] - 13000
-        for c in "134":
-            print("TEMP", c, [(round((s[0] - t0) / 1000, 1), s[2], s[4][0]) for s in sinais if s[1] == c and s[0] > t0])
     for fase, visiveis in na_tela.items():
         if fase not in d.get("fases", {}):
             ok(fase, False, "não aconteceu")

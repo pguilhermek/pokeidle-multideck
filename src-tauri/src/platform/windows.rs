@@ -81,7 +81,6 @@ pub fn stay_hidden(wv: &Webview) {
         let controller = pw.controller();
         let mut visible = BOOL::default();
         if controller.IsVisible(&mut visible).is_ok() && !visible.as_bool() {
-            eprintln!("TEMP escondida de novo");
             let _ = controller.SetIsVisible(true);
             let _ = controller.SetIsVisible(false);
         }
@@ -103,7 +102,6 @@ pub fn end_page_process(wv: &Webview) {
             core.cast::<ICoreWebView2_20>()?.FrameId(&mut frame)?;
             let environment = core.cast::<ICoreWebView2_2>()?.Environment()?.cast::<ICoreWebView2Environment13>()?;
             let handler = GetProcessExtendedInfosCompletedHandler::create(Box::new(move |err, processes| {
-                eprintln!("TEMP resposta {err:?} {}", processes.is_some());
                 err?;
                 if let Some(pid) = processes.map(|p| pid_drawing(&p, frame)).transpose()?.flatten() {
                     terminate(pid)?;
@@ -112,7 +110,6 @@ pub fn end_page_process(wv: &Webview) {
             }));
             environment.GetProcessExtendedInfos(&handler)
         })();
-        eprintln!("TEMP pedido {result:?}");
         if let Err(e) = result {
             eprintln!("Não foi possível encerrar a página travada: {e}");
         }
@@ -127,14 +124,12 @@ unsafe fn pid_drawing(processes: &ICoreWebView2ProcessExtendedInfoCollection, fr
         // O iterador não segura a lista: se ela for solta antes dele, o WebView2 lê memória já
         // liberada e derruba o app.
         let list = process.AssociatedFrameInfos()?;
-        eprintln!("TEMP processo {i} de {count}");
         let frames = list.GetIterator()?;
         let mut more = BOOL::default();
         frames.HasCurrent(&mut more)?;
         while more.as_bool() {
             let mut id = 0;
             frames.GetCurrent()?.cast::<ICoreWebView2FrameInfo2>()?.FrameId(&mut id)?;
-            eprintln!("TEMP quadro {id}, procurado {frame}");
             if id == frame {
                 let mut pid = 0;
                 process.ProcessInfo()?.ProcessId(&mut pid)?;
@@ -147,7 +142,6 @@ unsafe fn pid_drawing(processes: &ICoreWebView2ProcessExtendedInfoCollection, fr
 }
 
 unsafe fn terminate(pid: u32) -> windows::core::Result<()> {
-    eprintln!("TEMP encerra {pid}, app {}", std::process::id());
     let process = OpenProcess(PROCESS_TERMINATE, false, pid)?;
     let result = TerminateProcess(process, 1);
     let _ = CloseHandle(process);
