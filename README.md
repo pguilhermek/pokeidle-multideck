@@ -129,6 +129,8 @@ A memória não cai muito no stand-by porque a página precisa continuar carrega
 
 Em troca, se uma conta trava, as outras param junto. Em cerca de um minuto o app recarrega todas.
 
+No Linux, as contas só dividem o jogo com o WebKitGTK 2.52 ou mais novo. O 2.50, do Ubuntu 22.04, quebra nesse modo, então ali cada conta continua no próprio processo: gasta como antes, e uma conta travada não para as outras.
+
 ## Privacidade e segurança
 
 - **Sua senha não passa pelo app.** Você a digita na página do jogo, e o app não a lê nem guarda. O que fica salvo é a sessão, como em um navegador.

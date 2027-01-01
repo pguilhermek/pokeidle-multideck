@@ -110,12 +110,17 @@ unsafe fn pid_drawing(processes: &ICoreWebView2ProcessExtendedInfoCollection, fr
     processes.Count(&mut count)?;
     for i in 0..count {
         let process = processes.GetValueAtIndex(i)?;
-        let frames = process.AssociatedFrameInfos()?.GetIterator()?;
+        // O iterador não segura a lista: se ela for solta antes dele, o WebView2 lê memória já
+        // liberada e derruba o app.
+        let list = process.AssociatedFrameInfos()?;
+        eprintln!("TEMP processo {i} de {count}");
+        let frames = list.GetIterator()?;
         let mut more = BOOL::default();
         frames.HasCurrent(&mut more)?;
         while more.as_bool() {
             let mut id = 0;
             frames.GetCurrent()?.cast::<ICoreWebView2FrameInfo2>()?.FrameId(&mut id)?;
+            eprintln!("TEMP quadro {id}, procurado {frame}");
             if id == frame {
                 let mut pid = 0;
                 process.ProcessInfo()?.ProcessId(&mut pid)?;
