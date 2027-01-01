@@ -269,6 +269,7 @@ def confere(d):
     ok("avisa uma vez que outra hunt rende mais", [conselho in a["texto"] for a in alertas if a["conta"] == 3] == [True])
     falsos = [a for a in alertas if a["conta"] not in (2, 3)]
     ok("nenhum alerta falso nas outras contas", not falsos, falsos or "")
+    ok("Wiki abre no painel e fecha ao trocar de painel", d.get("wikiAberta") is True and d.get("wikiFechada") is True)
     ok("páginas recebem 'reduzir movimento'", bool(sinais) and sinais[-1][5] == "true")
     if WINDOWS:
         limite = sinais[-1][6] / 2**20 if sinais else 0

@@ -1,5 +1,10 @@
 # Versões
 
+## Próxima versão
+
+- **Botão Wiki**: a Wiki do próprio jogo em um painel ao lado das contas, com busca dentro de todos os capítulos. Ela vem direto do site, então acompanha as atualizações do jogo. Os números que o jogo só mostra depois do login aparecem como "?".
+- Em janela estreita, os botões do topo mostram só o ícone, em vez de sair da tela.
+
 ## 0.1.4
 
 - **O HxH calcula assim que a conta entra na hunt**, sem esperar 3 hordas. A força do Pokemon agora sai do cartão dele: nível, IV, qualidade e potência. Em 7 hunts medidas em contas de verdade, o cálculo errou 4% em média e 9% no pior caso.

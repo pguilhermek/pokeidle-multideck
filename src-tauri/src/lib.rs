@@ -2,6 +2,7 @@ mod alerts;
 mod config;
 mod platform;
 mod update;
+mod wiki;
 
 use alerts::{send_discord_webhook, AlertEvent};
 use config::{load_config, load_hunts, load_session, profile_dir, save_config as persist_config, save_hunts, save_session as persist_session,
@@ -246,6 +247,7 @@ fn apply_layout_internal(app: &AppHandle, req: &LayoutRequest) {
         if let Some(lives_wv) = app.get_webview("lives") {
             let _ = lives_wv.hide();
         }
+        wiki::place(app, 0.0, 0.0, false);
         return;
     }
     let Ok(phys_size) = win.inner_size() else {
@@ -261,8 +263,12 @@ fn apply_layout_internal(app: &AppHandle, req: &LayoutRequest) {
         let _ = shell.set_size(LogicalSize::new(win_w, win_h));
     }
 
-    let drawer_open = req.drawer == "dashboard" || req.drawer == "lives";
-    let avail_w = (win_w - if drawer_open { DRAWER_W } else { 0.0 } - GAP * 2.0).max(100.0);
+    let drawer_w = match req.drawer.as_str() {
+        "dashboard" | "lives" => DRAWER_W,
+        "wiki" => wiki::DRAWER_W,
+        _ => 0.0,
+    };
+    let avail_w = (win_w - drawer_w - GAP * 2.0).max(100.0);
     let avail_h = (win_h - TOP_BAR_H - BOT_BAR_H - GAP * 2.0).max(100.0);
     let ox = GAP;
     let oy = TOP_BAR_H + GAP;
@@ -281,6 +287,7 @@ fn apply_layout_internal(app: &AppHandle, req: &LayoutRequest) {
             let _ = lives_wv.hide();
         }
     }
+    wiki::place(app, win_w, win_h, !req.overlay_open && req.drawer == "wiki");
 
     // Compute slot rects for visible_slots
     let mut rects: HashMap<u8, (f64, f64, f64, f64)> = HashMap::new();
@@ -644,6 +651,8 @@ pub fn run() {
             set_lives_mute,
             reload_lives,
             close_lives,
+            wiki::sync_wiki,
+            wiki::reload_wiki,
             test_webhook,
             poll_now,
         ])

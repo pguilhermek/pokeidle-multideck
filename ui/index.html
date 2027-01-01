@@ -36,6 +36,7 @@
       <div class="actions-group">
         <button class="tool-btn" id="btnDashboard" title="Painel Unificado de Métricas e Alertas">📊 <span>Painel</span></button>
         <button class="tool-btn" id="btnLives" title="Painel lateral para lives (Twitch / Kick)">📺 <span>Lives</span></button>
+        <button class="tool-btn" id="btnWiki" title="Wiki do jogo, para consultar sem sair da hunt">📖 <span>Wiki</span></button>
         <button class="tool-btn" id="btnPrivacy" title="Modo Privacidade / Streamer (oculta nomes e webhooks)">👁️ <span>Privacidade</span></button>
         <button class="tool-btn" id="btnMuteAll" title="Mutar / Desmutar todas as contas">🔇</button>
         <button class="tool-btn" id="btnSettings" title="Configurações, Watchdog e Discord Webhook">⚙️</button>
@@ -141,6 +142,18 @@
         <p>📺 Painel de Lives desligado para economizar RAM.</p>
         <p class="muted">Escolha Twitch ou Kick acima (ou digite o canal) para abrir em sessão isolada.</p>
       </div>
+    </aside>
+
+    <!-- PAINEL DA WIKI: só o cabeçalho fica aqui; a tela da Wiki aparece por cima do resto -->
+    <aside class="side-drawer wiki-drawer hidden" id="drawerWiki">
+      <div class="drawer-header">
+        <h3>📖 Wiki do PokeIdle</h3>
+        <div class="drawer-header-actions">
+          <button class="mini-btn" id="btnWikiReload" title="Recarregar e voltar à lista de capítulos">↻</button>
+          <button class="mini-btn" id="btnCloseWiki" title="Fechar a Wiki">✕</button>
+        </div>
+      </div>
+      <div class="lives-placeholder"><p class="muted" id="wikiStatus">Abrindo a Wiki…</p></div>
     </aside>
 
     <!-- FULL-AREA SETTINGS OVERLAY (hides game webviews while open; accounts keep running in background!) -->

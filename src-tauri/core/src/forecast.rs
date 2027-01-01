@@ -43,6 +43,9 @@ const CHART: [&[u8; 18]; 18] = [
     b"151111251111112251", // FAIRY
 ];
 
+/// Quanto cada potência, de P1 a P5, multiplica os atributos.
+pub const POTENCY: [f64; 5] = [1.0, 1.05, 1.1, 1.25, 2.0];
+
 const STAB: f64 = 1.5;
 /// O dano varia de 85% a 100%.
 const AVERAGE_ROLL: f64 = 0.925;
@@ -152,9 +155,19 @@ fn stat(base: f64, level: u32) -> f64 {
     (base + 2.0 * AVERAGE_IV) * f64::from(level) / 100.0
 }
 
+fn multiplier(attack: Type, defender: Type) -> f64 {
+    match CHART[attack][defender] { b'0' => 0.0, b'5' => 0.5, b'2' => 2.0, _ => 1.0 }
+}
+
+/// Tabela de tipos pelos códigos do jogo: atacante, defensor e multiplicador.
+pub fn type_chart() -> HashMap<&'static str, HashMap<&'static str, f64>> {
+    let row = |a| TYPES.iter().enumerate().map(|(d, (code, _))| (*code, multiplier(a, d))).collect();
+    TYPES.iter().enumerate().map(|(a, (code, _))| (*code, row(a))).collect()
+}
+
 /// Nas hunts o jogo aumenta tanto a vantagem quanto a desvantagem de tipo.
 fn effectiveness(attack: Type, defender: &[Type]) -> f64 {
-    let v: f64 = defender.iter().map(|&d| match CHART[attack][d] { b'0' => 0.0, b'5' => 0.5, b'2' => 2.0, _ => 1.0 }).product();
+    let v: f64 = defender.iter().map(|&d| multiplier(attack, d)).product();
     match v {
         v if v > 1.0 => 1.0 + (v - 1.0) * 1.5,
         v if v > 0.0 && v < 1.0 => v / 1.5,
@@ -179,7 +192,7 @@ pub struct Card {
 impl Card {
     /// `potency` vai de 1 a 5 e `total_iv` soma os 6 atributos.
     pub fn new(potency: usize, quality: f64, total_iv: f64, shiny: bool, legendary: bool) -> Self {
-        let potency = [1.0, 1.05, 1.1, 1.25, 2.0][potency.clamp(1, 5) - 1];
+        let potency = POTENCY[potency.clamp(1, 5) - 1];
         let rarity = if shiny { 3.0 } else { 1.0 } * if legendary { 4.0 } else { 1.0 };
         Card { power: quality.powf(0.8) * potency * rarity, iv: (total_iv / 6.0).min(MAX_IV) }
     }
