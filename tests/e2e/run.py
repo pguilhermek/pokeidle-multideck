@@ -301,6 +301,17 @@ def roda():
     return diario
 
 
+def le_registro(aviso, bruto=False):
+    """O arquivo salvo tem duas tabelas: a do aplicativo e, depois de uma linha em branco, a do HxH."""
+    salvo = Path(aviso.partition(": ")[2])
+    if not aviso.startswith("Salvo com") or not salvo.is_file():
+        return ("", []) if bruto else ([], [])
+    texto = salvo.read_text("utf-8-sig")
+    salvo.unlink()
+    tabelas = [list(csv.DictReader(t.splitlines(), delimiter=";")) for t in texto.split("\n\n")]
+    return (texto, tabelas[0]) if bruto else (tabelas + [[]])[:2]
+
+
 def confere(d):
     falhas = []
 
@@ -371,19 +382,33 @@ def confere(d):
     ok("HxH mostra a hunt medida ao lado do previsto", hxh.get("aberto") and "Larvitar Nv 290 · você está aqui" in tela and re.search(r"Real, último", tela) and "medido ±" in tela, repr(tela))
     ok("o i do HxH mostra a conta com os números", re.search(r"\d × [\d.]+ × 4,48 = [\d.]+M XP/h", hxh.get("explica", "")), repr(hxh.get("explica")))
     aviso = d.get("registro") or ""
-    salvo = Path(aviso.partition(": ")[2])
-    linhas = []
-    if aviso.startswith("Salvo com") and salvo.is_file():
-        linhas = list(csv.DictReader(salvo.read_text("utf-8-sig").splitlines(), delimiter=";"))
-        salvo.unlink()
+    linhas = le_registro(aviso)[1]
+    final = d.get("registroFinal") or ""
+    bruto, app = le_registro(final, bruto=True)
     da_1 = [x for x in linhas if x["conta"] == "1"]
-    ok("o registro do HxH sai em Downloads, com previsto e real", bool(da_1) and all(x["hunt"] == "Larvitar" and x["pokemon"] == "Tyranitar"
+    ok("o registro sai em Downloads, com previsto e real", bool(da_1) and all(x["hunt"] == "Larvitar" and x["pokemon"] == "Tyranitar"
        and float(x["formula_xp_h"]) > 0 and float(x["chegada_xp_h"]) > 0 and abs(float(x["real_xp_h"]) / 360e6 - 1) < 0.1 for x in da_1), (aviso, da_1))
     da_2 = [x for x in linhas if x["conta"] == "2"]
     ok("o registro compara cada abate e o cartão com as fórmulas", bool(da_2) and all(x["pokemon"] == "Blastoise" and x["hp_cheio_real"] == "40000"
        and abs(float(x["xp_abate_treinador_real"]) / float(x["xp_abate_treinador_formula"]) - 1) < 0.01 and x["ouro_abate_real"] == x["ouro_abate_formula"]
        and abs(float(x["segundos_abate_real_mediana"].replace(",", ".")) - 4) < 0.6 for x in da_2), da_2)
     ok("o registro não leva nick nem apelido", bool(linhas) and not any(n in str(linhas) for n in ("treinador_teste", "treinador_dois", "Casco")))
+    def tem(tipo, o_que, conta="", detalhe=""):
+        return [x for x in app if x["tipo"] == tipo and o_que in x["o_que"] and x["conta"] == conta and detalhe in x["detalhe"]]
+    ok("o registro do aplicativo tem hora, fuso, versão e sistema em toda linha", bool(app) and all(
+        re.fullmatch(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d", x["quando"]) and re.fullmatch(r"UTC[+-]\d\d:\d\d", x["fuso"])
+        and x["versao"] and x["sistema"] == ("windows" if WINDOWS else "linux") and bool(x["inicio"]) == bool(x["segundos"]) for x in app), app[:3])
+    ok("o registro mostra a abertura e o computador", bool(tem("app", "abriu") and tem("app", "computador")), tem("app", ""))
+    parou = tem("conta", "", "3", "antes: sem responder")
+    ok("o registro mostra a conta travada e quanto demorou a voltar", bool(tem("conta", "sem responder", "3")) and any("Auto-Reload" in x["o_que"] for x in app)
+       and any(int(x["segundos"]) > 40 for x in parou), [x for x in app if x["conta"] == "3"])
+    ok("o registro mostra a conta aberta em outro lugar e a desligada", bool(tem("conta", "aberta em outro lugar", "2") and tem("conta", "desligada", "2")))
+    ok("o registro guarda o erro da interface e o do Discord sem os segredos", bool(tem("falha", "interface: script", detalhe="erro de teste em [link]") and tem("falha", "Discord")), tem("falha", ""))
+    uso = tem("consumo", "")
+    ok("o registro mede memória e processador", bool(uso) and all(float(x["ram_app_mb"]) > 50 and 0 < float(x["cpu_app_pct"].replace(",", ".")) <= 100
+       and 0 < int(x["ram_maior_processo_mb"]) < int(x["ram_app_mb"]) and x["leitura_mais_lenta_ms"] for x in uso), uso)
+    vazou = [s for s in ("treinador_teste", "treinador_dois", "treinador_tres", "Casco", "Principal", "segredo", "abc123", "webhook", "http", "127.0.0.1", str(Path.home())) if s in bruto]
+    ok("o registro não leva nick, apelido, link nem senha", bool(bruto) and not vazou, vazou)
     cedo = d.get("cedo") or {}
     calculadas = [c["hunt"] for c in (cedo.get("outlook") or {}).get("ranking", [])]
     ok("calcula pelo cartão do Pokemon, sem esperar 3 hordas", "Larvitar" in calculadas and all(x["source"] == "measuring" for x in cedo["hunts"]), cedo)

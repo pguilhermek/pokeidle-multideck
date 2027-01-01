@@ -78,6 +78,7 @@
     if (!wiki.CAPITULOS?.length) throw new Error("sem capítulos");
   } catch (e) {
     console.error(e);
+    document.title = `Wiki não abriu: ${e.message ?? e}`;
     const retry = el("button", { textContent: "Tentar de novo" });
     retry.onclick = () => location.reload();
     main.replaceChildren(el("p", { textContent: "Não deu para abrir a Wiki. Veja se a internet está funcionando. Se o jogo abrir e ela não, use o menu Wiki dentro do jogo." }), retry);

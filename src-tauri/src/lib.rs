@@ -1,17 +1,20 @@
 mod alerts;
 mod config;
+mod diary;
 mod platform;
 mod popups;
 mod update;
 mod wiki;
 
 use alerts::{send_discord_webhook, AlertEvent};
-use config::{load_config, load_hunts, load_session, load_votes, log_files, needs_new_logins, profile_dir, save_config as persist_config, save_hunts, save_session as persist_session, save_votes,
+use config::{app_log, load_config, load_hunts, load_session, load_votes, hxh_log, needs_new_logins, profile_dir, save_config as persist_config, save_hunts, save_session as persist_session, save_votes,
     AppConfig, LayoutRequest, Session};
 use pokeidle_core::captures::{notices, CaptureTracker};
+use pokeidle_core::diary::{alert_title, AccountWatch, Condition, Event, Kind};
 use pokeidle_core::faints::{FaintTracker, LogLine};
 use pokeidle_core::hunts::{game_day, History, HuntMeter, HuntSummary, Situation};
 use pokeidle_core::logbook::{header, Logbook, Stretch};
+use pokeidle_core::logfile;
 use pokeidle_core::parser::{parse_page, read_hunt_list, Area, Page, SlotTelemetry};
 use pokeidle_core::planner::{Outlook, Planner};
 use pokeidle_core::vote::{VoteNotice, VoteReading, VoteTracker};
@@ -42,6 +45,8 @@ struct SharedState {
     layout: Mutex<LayoutRequest>,
     active_slots: Mutex<[bool; 4]>,
     watchdog: Mutex<[WatchdogSlot; 4]>,
+    /// As contas abertas, para o registro do aplicativo.
+    watches: Mutex<[Option<AccountWatch>; 4]>,
     hunts: Mutex<HuntTracker>,
     /// Separado de `hunts` porque a primeira conta de cada Pokemon demora cerca de 1 segundo.
     planners: [Mutex<Plan>; 4],
@@ -120,20 +125,36 @@ fn read_slot_snapshot(app: AppHandle, state: Arc<SharedState>, slot_id: u8) {
     let Some(wv) = app.get_webview(&slot_label(slot_id)) else {
         return;
     };
-    platform::read_page_text(&wv, move |json| {
-        if let Ok(snap) = serde_json::from_str::<RawDomSnapshot>(&json) {
+    let asked = Instant::now();
+    platform::read_page_text(&wv, move |json| match serde_json::from_str::<RawDomSnapshot>(&json) {
+        Ok(snap) => {
+            diary::on_answer(asked.elapsed());
             let telemetry = parse_page(slot_id, &snap.page);
+            watch_account(&state, &telemetry, &snap.page);
             check_vote(&app, &state, &telemetry, snap.vote.as_ref());
             check_captures(&state, slot_id, &snap);
             check_faints(&app, &state, slot_id, &snap);
             process_telemetry(&app, &state, telemetry, read_hunt_list(&snap.page.map), &snap.log);
         }
+        // A mensagem completa poderia trazer um pedaço da página.
+        Err(e) => diary::failure("entender a página", format!("{:?}, coluna {}", e.classify(), e.column())),
     });
+}
+
+/// Anota no registro do aplicativo quando a conta muda de situação ou a página deixa de mostrar um dado.
+fn watch_account(state: &SharedState, t: &SlotTelemetry, page: &Page) {
+    let mut watches = state.watches.lock().unwrap();
+    let Some(watch) = &mut watches[(t.slot_id - 1) as usize] else { return };
+    let now = Instant::now();
+    for event in watch.on_condition(Condition::of(t), now).into_iter().chain(watch.on_page(t, page, now)) {
+        diary::log(event.account(t.slot_id));
+    }
 }
 
 fn emit_alert(app: &AppHandle, cfg: &AppConfig, slot_id: u8, level: &str, title: &str, msg: &str) {
     let ev = AlertEvent::now(slot_id, level, msg);
     let _ = app.emit_to("shell", "slot-alert", &ev);
+    diary::log(Event::new(Kind::Alert, alert_title(title)).account(slot_id));
 
     if cfg.desktop_notifications {
         platform::notify(title, msg, false);
@@ -149,7 +170,9 @@ fn emit_alert(app: &AppHandle, cfg: &AppConfig, slot_id: u8, level: &str, title:
             _ => 0x22C55E,
         };
         tauri::async_runtime::spawn(async move {
-            let _ = send_discord_webhook(&url, &t, &m, color).await;
+            if let Err(e) = send_discord_webhook(&url, &t, &m, color).await {
+                diary::failure("avisar no Discord", e);
+            }
         });
     }
 }
@@ -235,18 +258,14 @@ fn process_telemetry(app: &AppHandle, state: &Arc<SharedState>, t: SlotTelemetry
 
 /// Grava uma linha do registro do HxH. Simula a luta, então não chamar na leitura da página.
 fn write_log(app: &AppHandle, state: &SharedState, slot_id: u8, stretch: &Stretch) {
-    let when = |secs| {
-        let time = chrono::DateTime::from_timestamp(secs, 0).unwrap_or_default();
-        time.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M:%S").to_string()
-    };
-    let row = stretch.row(&app.package_info().version.to_string(), slot_id, when);
+    let row = stretch.row(&app.package_info().version.to_string(), slot_id, diary::local_time);
     let _one = state.log_file.lock().unwrap();
-    if let Err(e) = log_files().append(&header(), &row) {
-        eprintln!("Registro do HxH: {e}");
+    if let Err(e) = hxh_log().append(&diary::stamped_header(&header()), &diary::stamped(&row)) {
+        diary::failure("gravar o registro do HxH", e);
     }
 }
 
-/// Grava o que cada conta fez desde a última linha.
+/// Grava o que cada conta fez desde a última linha e espera os dois registros chegarem ao disco.
 pub(crate) fn flush_log(app: &AppHandle) {
     let state = app.state::<Arc<SharedState>>();
     for slot_id in 1..=4u8 {
@@ -255,6 +274,7 @@ pub(crate) fn flush_log(app: &AppHandle) {
             write_log(app, &state, slot_id, &stretch);
         }
     }
+    diary::flush();
 }
 
 #[derive(Serialize)]
@@ -263,17 +283,23 @@ struct SavedLog {
     rows: usize,
 }
 
-/// Salva o registro do HxH em Downloads, para a pessoa enviar a quem quiser. O app não envia nada.
+/// Salva em Downloads um arquivo com o registro do aplicativo e, embaixo, o do HxH, para a pessoa enviar a quem quiser. O app não envia nada.
 #[tauri::command]
-async fn save_hxh_log(app: AppHandle) -> Result<SavedLog, String> {
+async fn save_log(app: AppHandle) -> Result<SavedLog, String> {
     flush_log(&app);
     let dir = app.path().download_dir().ok().filter(|d| d.is_dir()).or_else(|| app.path().home_dir().ok());
     let dir = dir.ok_or("Não achei a pasta Downloads.")?;
-    let path = dir.join(format!("registro-hxh-{}.csv", chrono::Local::now().format("%Y-%m-%d-%Hh%M")));
+    let path = dir.join(format!("registro-multideck-{}.csv", chrono::Local::now().format("%Y-%m-%d-%Hh%M")));
     let state = app.state::<Arc<SharedState>>();
     let _one = state.log_file.lock().unwrap();
-    let rows = log_files().export(&path).map_err(|e| format!("Não consegui salvar em {}: {e}", dir.display()))?;
+    let rows = logfile::export(&[app_log(), hxh_log()], &path).map_err(|e| format!("Não consegui salvar em {}: {e}", dir.display()))?;
     Ok(SavedLog { path: path.display().to_string(), rows })
+}
+
+/// Uma falha da interface, para o registro do aplicativo.
+#[tauri::command]
+fn report_ui_error(place: String, message: String) {
+    diary::failure(&format!("interface: {place}"), message);
 }
 
 /// Refaz as contas do HxH de uma conta, fora da leitura da página, e avisa se a hora da troca chegou.
@@ -338,8 +364,17 @@ fn check_vote(app: &AppHandle, state: &Arc<SharedState>, t: &SlotTelemetry, read
         let before = tracker.record.clone();
         let now = chrono::Utc::now().timestamp();
         let notice = tracker.on_reading(reading.filter(|_| in_game), cfg.alert_vote, now);
+        let tracker_opened = tracker.opened.take();
         if tracker.record != before {
-            let _ = save_votes(&votes.each_ref().map(|v| v.record.clone()));
+            if let Err(e) = save_votes(&votes.each_ref().map(|v| v.record.clone())) {
+                diary::failure("gravar as votações", e);
+            }
+        }
+        if let Some((expected, exact)) = tracker_opened {
+            let source = if exact { "horário do jogo" } else { "um dia depois" };
+            // Os segundos são o atraso. O jogo só atualiza a marca do voto ao conectar ou ao abrir a janela dele.
+            let detail = format!("o app esperava para {} ({source})", diary::local_time(expected));
+            diary::log(Event::new(Kind::Vote, "voto liberado no jogo").account(t.slot_id).detail(detail).secs((now - expected) as f64));
         }
         notice
     };
@@ -400,6 +435,12 @@ fn poll_active_slots(app: &AppHandle, state: &Arc<SharedState>) {
             );
             d
         };
+        let silent = state.watchdog.lock().unwrap()[idx].is_silent(now);
+        if let Some(watch) = state.watches.lock().unwrap()[idx].as_mut().filter(|_| silent || decision.reload) {
+            if let Some(event) = watch.on_condition(Condition::Silent, now) {
+                diary::log(event.account(slot_id));
+            }
+        }
         let frozen = decision.reload;
         apply_decision(app, &cfg, slot_id, Decision { reload: false, ..decision });
         if frozen {
@@ -679,6 +720,11 @@ async fn start_slot(
         .map_err(|e| e.to_string())?;
 
     platform::keep_running_when_hidden(&wv);
+    platform::on_page_process_end(&wv, move |reason| {
+        diary::log(Event::new(Kind::Account, "o processo da página acabou").account(slot_id).detail(reason));
+    });
+    diary::log(Event::new(Kind::Account, "ligada").account(slot_id));
+    state.watches.lock().unwrap()[(slot_id - 1) as usize] = Some(AccountWatch::new(Instant::now()));
     if cfg.start_muted {
         platform::set_mute(&wv, true);
     }
@@ -716,6 +762,8 @@ async fn stop_slot(app: AppHandle, state: State<'_, Arc<SharedState>>, slot_id: 
     let _ops = state.webview_ops.lock().unwrap();
     state.active_slots.lock().unwrap()[(slot_id - 1) as usize] = false;
     state.watchdog.lock().unwrap()[(slot_id - 1) as usize] = WatchdogSlot::default();
+    state.watches.lock().unwrap()[(slot_id - 1) as usize] = None;
+    diary::log(Event::new(Kind::Account, "desligada").account(slot_id));
     popups::close_orphans(&app, &slot_label(slot_id));
     if let Some(wv) = app.get_webview(&slot_label(slot_id)) {
         wv.close().map_err(|e| e.to_string())?;
@@ -725,6 +773,7 @@ async fn stop_slot(app: AppHandle, state: State<'_, Arc<SharedState>>, slot_id: 
 
 #[tauri::command]
 fn reload_slot(app: AppHandle, slot_id: u8) -> Result<(), String> {
+    diary::log(Event::new(Kind::Account, "recarregada pela pessoa").account(slot_id));
     if let Some(wv) = app.get_webview(&slot_label(slot_id)) {
         wv.reload().map_err(|e| e.to_string())?;
     }
@@ -841,8 +890,34 @@ fn poll_now(app: AppHandle, state: State<'_, Arc<SharedState>>) {
     let _ = app.emit_to("shell", "system-stats", &stats);
 }
 
+/// O que muda o comportamento do app, para entender o resto do registro. Sem um "fechou" antes de outro
+/// "abriu", o app caiu ou foi encerrado à força.
+fn log_opening(cfg: &AppConfig) {
+    let yes = |on: bool| if on { "sim" } else { "não" };
+    let options = format!(
+        "leitura a cada {} s, baixa memória {}, menos animações {}, recarregar travada {}, notificações {}, Discord {}",
+        cfg.poll_seconds,
+        yes(cfg.low_memory_default),
+        yes(cfg.reduce_animations),
+        yes(cfg.auto_reload_stuck),
+        yes(cfg.desktop_notifications),
+        yes(!cfg.discord_webhook_url.trim().is_empty()),
+    );
+    diary::log(Event::new(Kind::App, "abriu").detail(options));
+    std::thread::spawn(|| {
+        let engine = tauri::webview_version().unwrap_or_default();
+        let ram = platform::read_system_stats().ram_total_gb;
+        let cores = std::thread::available_parallelism().map_or(0, |n| n.get());
+        diary::log(Event::new(Kind::App, "computador").detail(format!("{}, motor web {engine}, {ram:.0} GB de RAM, {cores} núcleos", platform::system_name())));
+    });
+}
+
+/// Maior intervalo entre duas leituras antes de contar como computador suspenso.
+const SLEEP_SLACK: i64 = 60;
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    diary::start();
     let config = load_config();
     platform::init(&config);
 
@@ -861,6 +936,7 @@ pub fn run() {
         outlooks: Default::default(),
         logbooks: Mutex::default(),
         log_file: Mutex::new(()),
+        watches: Mutex::default(),
         votes: Mutex::new(load_votes().map(VoteTracker::new)),
         captures: Mutex::default(),
         faints: Mutex::default(),
@@ -884,7 +960,8 @@ pub fn run() {
             platform_features,
             save_config,
             get_hunts,
-            save_hxh_log,
+            save_log,
+            report_ui_error,
             get_session,
             save_session,
             update::update_status,
@@ -909,6 +986,7 @@ pub fn run() {
             poll_now,
         ])
         .setup(move |app| {
+            log_opening(&shared_setup.config.lock().unwrap());
             app.manage(update::Updates::new(app.package_info().version.to_string()));
             platform::set_reduce_animations(shared_setup.config.lock().unwrap().reduce_animations);
 
@@ -1006,10 +1084,17 @@ pub fn run() {
             let mut hunts_saved = Instant::now();
             std::thread::spawn(move || loop {
                 let poll_secs = state_bg.config.lock().unwrap().poll_seconds.clamp(5, 60);
+                // O relógio de parede anda com o computador suspenso; `Instant`, nem sempre.
+                let before = diary::now();
                 std::thread::sleep(Duration::from_secs(poll_secs));
+                let paused = diary::now() - before - poll_secs as i64;
+                if paused > SLEEP_SLACK {
+                    diary::log(Event::new(Kind::App, "computador suspenso").secs(paused as f64));
+                }
 
                 let stats = platform::read_system_stats();
                 let _ = handle_bg.emit_to("shell", "system-stats", &stats);
+                diary::on_stats(&stats, state_bg.active_slots.lock().unwrap().iter().filter(|on| **on).count());
 
                 poll_active_slots(&handle_bg, &state_bg);
 
@@ -1017,7 +1102,11 @@ pub fn run() {
                     hunts_saved = Instant::now();
                     let mut hunts = state_bg.hunts.lock().unwrap();
                     if hunts.unsaved {
-                        hunts.unsaved = save_hunts(&hunts.history).is_err();
+                        let saved = save_hunts(&hunts.history);
+                        hunts.unsaved = saved.is_err();
+                        if let Err(e) = saved {
+                            diary::failure("gravar as medidas do HxH", e);
+                        }
                     }
                 }
             });

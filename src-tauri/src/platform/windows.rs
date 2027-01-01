@@ -1,5 +1,6 @@
 use super::{Features, InstallOutcome, SystemStats, PAGE_TEXT_SCRIPT};
 use crate::config::AppConfig;
+use crate::diary;
 use pokeidle_core::process::tree_of;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -9,20 +10,20 @@ use tauri::utils::{config::BundleType, platform::bundle_type};
 use tauri::webview::{NewWindowFeatures, WebviewBuilder};
 use tauri::{AppHandle, Manager, Webview, WebviewWindow, WebviewWindowBuilder, Window, Wry};
 use tauri_plugin_updater::Update;
-use webview2_com::{ExecuteScriptCompletedHandler, GetProcessExtendedInfosCompletedHandler, WindowCloseRequestedEventHandler};
+use webview2_com::{ExecuteScriptCompletedHandler, GetProcessExtendedInfosCompletedHandler, ProcessFailedEventHandler, WindowCloseRequestedEventHandler};
 use webview2_com::Microsoft::Web::WebView2::Win32::{
-    ICoreWebView2Environment13, ICoreWebView2FrameInfo2, ICoreWebView2ProcessExtendedInfoCollection, ICoreWebView2_19,
+    ICoreWebView2Environment13, ICoreWebView2ProcessFailedEventArgs2, ICoreWebView2FrameInfo2, ICoreWebView2ProcessExtendedInfoCollection, ICoreWebView2_19,
     ICoreWebView2_2, ICoreWebView2_20, ICoreWebView2_8, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
     COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
 };
 use windows::core::{BOOL, Interface, HSTRING, PCWSTR};
-use windows::Win32::Foundation::CloseHandle;
+use windows::Win32::Foundation::{CloseHandle, FILETIME};
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
 use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX2};
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
-use windows::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE, PROCESS_QUERY_LIMITED_INFORMATION};
+use windows::Win32::System::Threading::{GetProcessTimes, OpenProcess, TerminateProcess, PROCESS_TERMINATE, PROCESS_QUERY_LIMITED_INFORMATION};
 
 /// O "Eco RAM" liga o modo de baixa memória do WebView2.
 pub const FEATURES: Features = Features {
@@ -111,7 +112,7 @@ pub fn end_page_process(wv: &Webview) {
             environment.GetProcessExtendedInfos(&handler)
         })();
         if let Err(e) = result {
-            eprintln!("Não foi possível encerrar a página travada: {e}");
+            diary::failure("encerrar a página travada", e);
         }
     });
 }
@@ -146,6 +147,28 @@ unsafe fn terminate(pid: u32) -> windows::core::Result<()> {
     let result = TerminateProcess(process, 1);
     let _ = CloseHandle(process);
     result
+}
+
+/// Avisa quando o processo da página acaba ou para de responder, e por quê.
+pub fn on_page_process_end(wv: &Webview, ended: impl Fn(String) + Send + 'static) {
+    let _ = wv.with_webview(move |pw| unsafe {
+        let Ok(core) = pw.controller().CoreWebView2() else { return };
+        let handler = ProcessFailedEventHandler::create(Box::new(move |_, args| {
+            let Some(args) = args else { return Ok(()) };
+            let mut kind = Default::default();
+            args.ProcessFailedKind(&mut kind)?;
+            let (mut reason, mut code) = (Default::default(), 0);
+            if let Ok(more) = args.cast::<ICoreWebView2ProcessFailedEventArgs2>() {
+                more.Reason(&mut reason)?;
+                more.ExitCode(&mut code)?;
+            }
+            // Os números são os da documentação do WebView2: COREWEBVIEW2_PROCESS_FAILED_KIND e _REASON.
+            ended(format!("WebView2: tipo {}, motivo {}, código {code}", kind.0, reason.0));
+            Ok(())
+        }));
+        let mut token = 0;
+        let _ = core.add_ProcessFailed(&handler, &mut token);
+    });
 }
 
 /// Liga a janela nova à página que a pediu: mesmo login, e as duas conseguem conversar.
@@ -207,11 +230,11 @@ pub fn read_page_text(wv: &Webview, done: impl FnOnce(String) + Send + 'static) 
         if let Ok(core) = pw.controller().CoreWebView2() {
             let script = HSTRING::from(PAGE_TEXT_SCRIPT);
             let handler = ExecuteScriptCompletedHandler::create(Box::new(move |err, result| {
-                if err.is_ok() {
-                    // O WebView2 devolve o resultado como JSON, então o texto vem entre aspas.
-                    if let Ok(json) = serde_json::from_str::<String>(&result) {
-                        done(json);
-                    }
+                // O WebView2 devolve o resultado como JSON, então o texto vem entre aspas; "null" é erro do script.
+                match err.map(|_| serde_json::from_str::<String>(&result)) {
+                    Ok(Ok(json)) => done(json),
+                    Ok(Err(_)) => diary::failure("ler a página", "o script não devolveu um texto"),
+                    Err(e) => diary::failure("ler a página", e),
                 }
                 Ok(())
             }));
@@ -259,8 +282,8 @@ pub fn notify(title: &str, body: &str, passing: bool) {
         let _turn = ONE_AT_A_TIME.lock();
         match command.output() {
             Ok(out) if out.status.success() => {}
-            Ok(out) => eprintln!("Não foi possível mostrar a notificação: {}", String::from_utf8_lossy(&out.stderr)),
-            Err(e) => eprintln!("Não foi possível mostrar a notificação: {e}"),
+            Ok(out) => diary::failure("mostrar a notificação", String::from_utf8_lossy(&out.stderr)),
+            Err(e) => diary::failure("mostrar a notificação", e),
         }
     });
 }
@@ -282,7 +305,7 @@ pub fn install_update(app: &AppHandle, update: &Update, bytes: &[u8], reopen: bo
     match update.clone().restart_after_install(reopen).install(bytes) {
         Ok(()) => InstallOutcome::Installed,
         Err(e) => {
-            eprintln!("Atualização: {e}");
+            diary::failure("instalar a atualização", &e);
             // As contas já foram fechadas; reabrir o app as traz de volta na mesma versão.
             if reopen {
                 app.restart();
@@ -312,12 +335,20 @@ fn parent_pids() -> HashMap<u32, u32> {
     parents
 }
 
+/// O sistema, para o registro do aplicativo.
+pub fn system_name() -> String {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x08000000;
+    let out = std::process::Command::new("cmd").args(["/c", "ver"]).creation_flags(CREATE_NO_WINDOW).output();
+    out.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_else(|_| "Windows".into())
+}
+
 /// Só a memória que é do processo, o mesmo número do Gerenciador de Tarefas. A que os processos do
-/// motor web dividem entre si entraria várias vezes na soma.
-fn private_bytes(pid: u32) -> usize {
+/// motor web dividem entre si entraria várias vezes na soma. Junto vai o tempo de processador, em segundos.
+fn usage(pid: u32) -> (usize, f64) {
     unsafe {
         let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
-            return 0;
+            return (0, 0.0);
         };
         let mut ex = PROCESS_MEMORY_COUNTERS_EX2::default();
         let size = std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX2>() as u32;
@@ -331,8 +362,12 @@ fn private_bytes(pid: u32) -> usize {
             let _ = GetProcessMemoryInfo(process, &mut pmc, size);
             bytes = pmc.WorkingSetSize;
         }
+        let [mut created, mut exited, mut kernel, mut user] = [FILETIME::default(); 4];
+        let _ = GetProcessTimes(process, &mut created, &mut exited, &mut kernel, &mut user);
+        // O Windows conta em intervalos de 100 nanossegundos.
+        let secs = |t: FILETIME| (((t.dwHighDateTime as u64) << 32) | t.dwLowDateTime as u64) as f64 / 1e7;
         let _ = CloseHandle(process);
-        bytes
+        (bytes, secs(kernel) + secs(user))
     }
 }
 
@@ -343,13 +378,13 @@ pub fn read_system_stats() -> SystemStats {
         ..Default::default()
     };
     let _ = unsafe { GlobalMemoryStatusEx(&mut mem) };
-    let app_bytes: usize = tree_of(&parent_pids(), std::process::id())
-        .into_iter()
-        .map(private_bytes)
-        .sum();
+    let processes: Vec<(usize, f64)> = tree_of(&parent_pids(), std::process::id()).into_iter().map(usage).collect();
+    const MB: f64 = 1024.0 * 1024.0;
     SystemStats {
         ram_free_gb: mem.ullAvailPhys as f64 / GB,
         ram_total_gb: mem.ullTotalPhys as f64 / GB,
-        app_ram_mb: app_bytes as f64 / (1024.0 * 1024.0),
+        app_ram_mb: processes.iter().map(|p| p.0).sum::<usize>() as f64 / MB,
+        biggest_process_mb: processes.iter().map(|p| p.0).max().unwrap_or(0) as f64 / MB,
+        app_cpu_secs: processes.iter().map(|p| p.1).sum(),
     }
 }

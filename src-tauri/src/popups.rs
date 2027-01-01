@@ -2,7 +2,8 @@
 //! Cada pedido vira uma janela do app com o login da conta que o fez, como no navegador.
 //! Quem abre é sempre a página, depois de um clique da pessoa; o app não abre nada sozinho.
 use crate::config::profile_dir;
-use crate::{platform, SharedState};
+use crate::{diary, platform, SharedState};
+use pokeidle_core::diary::{Event, Kind};
 use pokeidle_core::popup::{can_open, is_app_address, window_title};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -38,6 +39,12 @@ fn position(app: &AppHandle, already_open: usize) -> Option<LogicalPosition<f64>
     Some(LogicalPosition::new(pos.x + offset, pos.y + offset))
 }
 
+fn refuse(owner: &str, why: &str, site: &str) -> NewWindowResponse<Wry> {
+    let event = Event::new(Kind::Popup, "janela recusada").detail(format!("{why}: {site}"));
+    diary::log(Event { account: owner.strip_prefix("slot-").and_then(|id| id.parse().ok()), ..event });
+    NewWindowResponse::Deny
+}
+
 /// Resposta aos pedidos de janela nova das páginas de `owner` ("slot-1", "lives").
 pub fn handler(
     app: AppHandle,
@@ -45,21 +52,26 @@ pub fn handler(
 ) -> impl Fn(Url, NewWindowFeatures) -> NewWindowResponse<Wry> + Send + 'static {
     move |url, features| {
         let already_open = owned_by(&app, &owner).len();
-        if !can_open(url.scheme(), url.domain()) || already_open >= MAX_PER_OWNER {
-            return NewWindowResponse::Deny;
+        // Só o site: o resto do endereço pode trazer um código de login.
+        let site = url.host_str().unwrap_or(url.scheme());
+        if !can_open(url.scheme(), url.domain()) {
+            return refuse(&owner, "endereço que não é da internet", site);
+        }
+        if already_open >= MAX_PER_OWNER {
+            return refuse(&owner, "janelas demais", site);
         }
         // Criar uma janela enquanto outra ainda está sendo criada congela o app no Windows. Aqui não
         // dá para esperar a vez, então o pedido que chega nesse instante é recusado, como faz o
         // bloqueador de pop-ups de um navegador.
         let state = app.state::<Arc<SharedState>>();
         let Ok(_ops) = state.webview_ops.try_lock() else {
-            return NewWindowResponse::Deny;
+            return refuse(&owner, "outra janela estava abrindo", site);
         };
         match open_requested_window(&app, &owner, already_open, features) {
             Ok(window) => NewWindowResponse::Create { window },
             Err(e) => {
-                eprintln!("Não foi possível abrir a janela: {e}");
-                NewWindowResponse::Deny
+                diary::failure("abrir a janela", e);
+                refuse(&owner, "erro ao abrir", site)
             }
         }
     }

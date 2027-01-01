@@ -4,7 +4,8 @@ use gtk::glib::object::ObjectType;
 use gtk::glib::{markup_escape_text, Variant};
 use gtk::prelude::{GtkSettingsExt, WidgetExt};
 use gtk::{gio, glib};
-use pokeidle_core::process::{kb_field, linux_data_root, ppid_from_stat, tree_of};
+use crate::diary;
+use pokeidle_core::process::{cpu_secs_from_stat, kb_field, linux_data_root, ppid_from_stat, tree_of};
 use std::collections::HashMap;
 use std::ffi::CStr;
 use std::fs;
@@ -14,7 +15,7 @@ use tauri::utils::{config::BundleType, platform::bundle_type};
 use tauri::webview::{NewWindowFeatures, WebviewBuilder};
 use tauri::{AppHandle, LogicalSize, Webview, WebviewWindow, WebviewWindowBuilder, Window, Wry};
 use tauri_plugin_updater::Update;
-use webkit2gtk::{WebViewExt, WindowPropertiesExt};
+use webkit2gtk::{WebProcessTerminationReason, WebViewExt, WindowPropertiesExt};
 
 /// O WebKitGTK não tem um modo de baixa memória que ligue e desligue por tela.
 pub const FEATURES: Features = Features {
@@ -127,6 +128,20 @@ pub fn end_page_process(wv: &Webview) {
     let _ = wv.with_webview(|pw| pw.inner().terminate_web_process());
 }
 
+/// Avisa quando o processo da página acaba, e por quê.
+pub fn on_page_process_end(wv: &Webview, ended: impl Fn(String) + Send + 'static) {
+    let _ = wv.with_webview(move |pw| {
+        pw.inner().connect_web_process_terminated(move |_, reason| {
+            ended(match reason {
+                WebProcessTerminationReason::Crashed => "quebrou".into(),
+                WebProcessTerminationReason::ExceededMemoryLimit => "passou do limite de memória".into(),
+                WebProcessTerminationReason::TerminatedByApi => "encerrado pelo app".into(),
+                other => format!("{other:?}"),
+            });
+        });
+    });
+}
+
 /// Liga a janela nova à página que a pediu: mesmo login, e as duas conseguem conversar.
 pub fn link_to_opener<'a>(
     builder: WebviewWindowBuilder<'a, Wry, AppHandle>,
@@ -174,8 +189,9 @@ pub fn read_page_text(wv: &Webview, done: impl FnOnce(String) + Send + 'static) 
     let _ = wv.with_webview(move |pw| {
         pw.inner()
             .evaluate_javascript(PAGE_TEXT_SCRIPT, None, None, gio::Cancellable::NONE, move |result| {
-                if let Ok(value) = result {
-                    done(value.to_string());
+                match result {
+                    Ok(value) => done(value.to_string()),
+                    Err(e) => diary::failure("ler a página", e),
                 }
             });
     });
@@ -217,7 +233,7 @@ pub fn notify(title: &str, body: &str, passing: bool) {
     let (title, body) = (title.to_string(), body.to_string());
     std::thread::spawn(move || {
         if let Err(e) = send_notification(&title, &body, passing) {
-            eprintln!("Não foi possível mostrar a notificação: {e}");
+            diary::failure("mostrar a notificação", e);
         }
     });
 }
@@ -266,6 +282,14 @@ fn parent_pids() -> HashMap<u32, u32> {
         .collect()
 }
 
+/// O sistema, para o registro do aplicativo.
+pub fn system_name() -> String {
+    let release = fs::read_to_string("/etc/os-release").unwrap_or_default();
+    let name = release.lines().find_map(|l| l.strip_prefix("PRETTY_NAME=")).unwrap_or("Linux").trim_matches('"').to_string();
+    let session = if std::env::var_os("WAYLAND_DISPLAY").is_some() { "Wayland" } else { "X11" };
+    format!("{name}, {session}")
+}
+
 /// PSS divide a memória compartilhada entre quem a usa, então a soma não conta nada em dobro.
 fn pss_kb(pid: u32) -> u64 {
     fs::read_to_string(format!("/proc/{pid}/smaps_rollup"))
@@ -278,10 +302,14 @@ pub fn read_system_stats() -> SystemStats {
     const GB_IN_KB: f64 = 1024.0 * 1024.0;
     let meminfo = fs::read_to_string("/proc/meminfo").unwrap_or_default();
     let field = |name| kb_field(&meminfo, name).unwrap_or(0) as f64 / GB_IN_KB;
-    let app_kb: u64 = tree_of(&parent_pids(), std::process::id()).into_iter().map(pss_kb).sum();
+    let pids = tree_of(&parent_pids(), std::process::id());
+    let sizes: Vec<u64> = pids.iter().map(|&pid| pss_kb(pid)).collect();
+    let cpu = |pid: &u32| fs::read_to_string(format!("/proc/{pid}/stat")).ok().and_then(|s| cpu_secs_from_stat(&s));
     SystemStats {
         ram_free_gb: field("MemAvailable"),
         ram_total_gb: field("MemTotal"),
-        app_ram_mb: app_kb as f64 / 1024.0,
+        app_ram_mb: sizes.iter().sum::<u64>() as f64 / 1024.0,
+        biggest_process_mb: sizes.iter().copied().max().unwrap_or(0) as f64 / 1024.0,
+        app_cpu_secs: pids.iter().filter_map(cpu).sum(),
     }
 }
